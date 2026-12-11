@@ -13,6 +13,7 @@ const camiseta = { productoId: 'p-1', nombre: 'Camiseta', precio: 19.99, cantida
 const CAMP = 'ucjc:descubrimiento:campana-cambiada@1';
 const MON = 'ucjc:descubrimiento:moneda-cambiada@1';
 const PED2 = 'ucjc:compra:pedido-confirmado@2';
+const CHK = 'ucjc:compra:checkout-iniciado@1';
 const bf = (activa) => emitir(CAMP, { activa, codigo: 'black-friday-2026', etiqueta: 'Black Friday UCJC', momento: new Date().toISOString() });
 const moneda = (m) => emitir(MON, { moneda: m, momento: new Date().toISOString() });
 // Clave de línea: producto | moneda | campaña
@@ -21,7 +22,12 @@ const L = (id, m = 'EUR', c = '') => `${id}|${m}|${c}`;
 describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
-  const confirmar = () => $('[data-a="ok"]');
+  const pagar = () => $('[data-a="pagar"]');
+  // Desde la v0.4.10 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
+  const confirmar = () => {
+    if (pagar() && !pagar().disabled) pagar().click();
+    return $('[data-a="ok"]');
+  };
   const total = () => $('[data-total]').textContent;
   const lineas = () => [...el.shadowRoot.querySelectorAll('tr[data-linea]')].map((tr) => tr.dataset.linea);
 
@@ -34,7 +40,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.9' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.4.10' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -58,20 +64,20 @@ describe('ucjc-compra · Compra C', () => {
     expect(total()).toBe('59,97 €');
   });
 
-  it('confirma con el contrato pedido-confirmado@1 y el usuario de Identidad', () => {
+  it('confirma con el contrato pedido-confirmado@2 y el usuario de Identidad', () => {
     const spy = vi.fn();
-    window.addEventListener(PED, spy);
+    window.addEventListener(PED2, spy);
     entrar();
     emitir(ADD, camiseta);
     emitir(ADD, { productoId: 'p-2', nombre: 'Taza', precio: 7.5, cantidad: 2 });
     confirmar().click();
     const d = spy.mock.calls.at(-1)[0].detail;
-    expect(Object.keys(d).sort()).toEqual(['creadoEn', 'lineas', 'pedidoId', 'total', 'usuarioId']);
-    expect(d).toMatchObject({ usuarioId: 'u-demo', total: 34.99 });
+    expect(Object.keys(d).sort()).toEqual(['creadoEn', 'lineas', 'moneda', 'pedidoId', 'total', 'usuarioId']);
+    expect(d).toMatchObject({ usuarioId: 'u-demo', total: 34.99, moneda: 'EUR' });
     expect(d.lineas[1]).toEqual({ productoId: 'p-2', nombre: 'Taza', precio: 7.5, cantidad: 2 });
     expect(new Date(d.creadoEn).toISOString()).toBe(d.creadoEn);
     expect(el.shadowRoot.querySelectorAll('[data-quitar]').length).toBe(0);
-    window.removeEventListener(PED, spy);
+    window.removeEventListener(PED2, spy);
   });
 
   it('al cerrar sesión vuelve a bloquear la confirmación', () => {
@@ -135,54 +141,54 @@ describe('ucjc-compra · Compra C', () => {
 
   // ---------- Mejoras de Compra C ----------
 
-  it('el pedido lleva SOLO los campos del contrato @1, también en cada línea', () => {
+  it('el pedido lleva SOLO los campos del contrato @2, también en cada línea', () => {
     const spy = vi.fn();
-    window.addEventListener(PED, spy);
+    window.addEventListener(PED2, spy);
     entrar();
     emitir(ADD, camiseta);
     confirmar().click();
     const d = spy.mock.calls.at(-1)[0].detail;
-    expect(Object.keys(d).sort()).toEqual(['creadoEn', 'lineas', 'pedidoId', 'total', 'usuarioId']);
+    expect(Object.keys(d).sort()).toEqual(['creadoEn', 'lineas', 'moneda', 'pedidoId', 'total', 'usuarioId']);
     expect(Object.keys(d.lineas[0]).sort()).toEqual(['cantidad', 'nombre', 'precio', 'productoId']);
     expect(typeof d.pedidoId).toBe('string');
     expect(typeof d.usuarioId).toBe('string');
-    window.removeEventListener(PED, spy);
+    window.removeEventListener(PED2, spy);
   });
 
   it('el total no arrastra errores de coma flotante (0,10 + 0,20 = 0,30)', () => {
     const spy = vi.fn();
-    window.addEventListener(PED, spy);
+    window.addEventListener(PED2, spy);
     entrar();
     emitir(ADD, { productoId: 'a', nombre: 'A', precio: 0.1, cantidad: 1 });
     emitir(ADD, { productoId: 'b', nombre: 'B', precio: 0.2, cantidad: 1 });
     confirmar().click();
     expect(spy.mock.calls.at(-1)[0].detail.total).toBe(0.3);
-    window.removeEventListener(PED, spy);
+    window.removeEventListener(PED2, spy);
   });
 
   it('cada pedido tiene un pedidoId distinto', () => {
     const ids = new Set();
     const spy = (e) => ids.add(e.detail.pedidoId);
-    window.addEventListener(PED, spy);
+    window.addEventListener(PED2, spy);
     entrar();
     for (let i = 0; i < 5; i++) {
       emitir(ADD, camiseta);
       confirmar().click();
     }
     expect(ids.size).toBe(5);
-    window.removeEventListener(PED, spy);
+    window.removeEventListener(PED2, spy);
   });
 
   it('un doble clic en confirmar no manda el pedido dos veces', () => {
     const spy = vi.fn();
-    window.addEventListener(PED, spy);
+    window.addEventListener(PED2, spy);
     entrar();
     emitir(ADD, camiseta);
     const boton = confirmar();
     boton.click();
     boton.click();
     expect(spy).toHaveBeenCalledTimes(1);
-    window.removeEventListener(PED, spy);
+    window.removeEventListener(PED2, spy);
   });
 
   it('ignora eventos de añadir que no cumplen el contrato', () => {
@@ -350,30 +356,30 @@ describe('ucjc-compra · Compra C', () => {
     avisos.mockRestore();
   });
 
-  it('pagando en dólares y en campaña, el @1 sigue en euros y con sus 5 campos', () => {
+  it('pagando en dólares y en campaña, el @2 lleva la moneda, la campaña y los importes en dólares', () => {
     const spy = vi.fn();
-    window.addEventListener(PED, spy);
+    window.addEventListener(PED2, spy);
     entrar();
     moneda('USD');
     bf(true);
     emitir(ADD, { ...camiseta, precio: 15.99, cantidad: 2 });
     confirmar().click();
     const d = spy.mock.calls.at(-1)[0].detail;
-    expect(Object.keys(d).sort()).toEqual(['creadoEn', 'lineas', 'pedidoId', 'total', 'usuarioId']);
-    expect(d.total).toBe(31.98);
-    expect(d.lineas).toEqual([{ productoId: 'p-1', nombre: 'Camiseta', precio: 15.99, cantidad: 2 }]);
-    window.removeEventListener(PED, spy);
+    expect(Object.keys(d).sort()).toEqual(['campaña', 'creadoEn', 'lineas', 'moneda', 'pedidoId', 'total', 'usuarioId']);
+    expect(d).toMatchObject({ moneda: 'USD', 'campaña': 'black-friday-2026', total: 35.22 }); // 15,99 € → 17,61 $ × 2
+    expect(d.lineas).toEqual([{ productoId: 'p-1', nombre: 'Camiseta', precio: 17.61, cantidad: 2 }]);
+    window.removeEventListener(PED2, spy);
   });
 
-  it('mientras @2 esté propuesto no se emite', () => {
+  it('con el @2 firmado ya no se emite el @1', () => {
     const spy = vi.fn();
-    window.addEventListener(PED2, spy);
+    window.addEventListener(PED, spy);
     entrar();
     moneda('GBP');
     emitir(ADD, camiseta);
     confirmar().click();
     expect(spy).not.toHaveBeenCalled();
-    window.removeEventListener(PED2, spy);
+    window.removeEventListener(PED, spy);
   });
 
   it('el resumen del pedido marca qué productos eran de Black Friday', () => {
@@ -437,8 +443,9 @@ describe('ucjc-compra · Compra C', () => {
     document.body.appendChild(otro);
     entrar();
     emitir(ADD, camiseta);
+    otro.shadowRoot.querySelector('[data-a="pagar"]').click();
     otro.shadowRoot.querySelector('[data-a="ok"]').click();
-    expect(emitidos).toEqual([PED]);
+    expect(emitidos).toEqual([CHK, PED2]);
     otro.remove();
     expect(quitados.sort()).toEqual([ADD, CAMP, SES, MON].sort());
   });
@@ -509,4 +516,111 @@ describe('ucjc-compra · Compra C', () => {
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
     expect(lineas()).toEqual([L('p-1'), L('p-2')]);
   });
-}); 
+  // ---------- checkout-iniciado@1 (v0.4.10) ----------
+
+  it('«Ir a pagar» manda checkout-iniciado@1 con los 4 campos de la ficha', () => {
+    const spy = vi.fn();
+    window.addEventListener(CHK, spy);
+    emitir(ADD, { ...camiseta, cantidad: 2 }); // 2 × 19,99
+    pagar().click();
+    expect(spy).toHaveBeenCalledTimes(1);
+    const d = spy.mock.calls[0][0].detail;
+    expect(Object.keys(d).sort()).toEqual(['momento', 'moneda', 'totalImporte', 'totalLineas']);
+    expect(d).toMatchObject({ totalLineas: 2, totalImporte: 39.98, moneda: 'EUR' });
+    expect(new Date(d.momento).toISOString()).toBe(d.momento);
+    window.removeEventListener(CHK, spy);
+  });
+
+  it('nunca manda checkout-iniciado@1 con el carrito vacío', () => {
+    const spy = vi.fn();
+    window.addEventListener(CHK, spy);
+    expect(pagar().disabled).toBe(true);
+    pagar().click();
+    expect(spy).not.toHaveBeenCalled();
+    window.removeEventListener(CHK, spy);
+  });
+
+  it('totalLineas cuenta unidades, no líneas', () => {
+    const spy = vi.fn();
+    window.addEventListener(CHK, spy);
+    emitir(ADD, { ...camiseta, cantidad: 3 });
+    emitir(ADD, { productoId: 'p-2', nombre: 'Taza', precio: 7.5, cantidad: 1 });
+    pagar().click();
+    expect(spy.mock.calls[0][0].detail).toMatchObject({ totalLineas: 4, totalImporte: 67.47 });
+    window.removeEventListener(CHK, spy);
+  });
+
+  it('con todo en dólares, el checkout va en USD con su importe en dólares', () => {
+    const spy = vi.fn();
+    window.addEventListener(CHK, spy);
+    moneda('USD');
+    emitir(ADD, { ...camiseta, cantidad: 2 }); // 22,01 $ × 2
+    pagar().click();
+    expect(spy.mock.calls[0][0].detail).toMatchObject({ moneda: 'USD', totalImporte: 44.02, totalLineas: 2 });
+    window.removeEventListener(CHK, spy);
+  });
+
+  it('si el carrito mezcla monedas, el checkout va en euros', () => {
+    const spy = vi.fn();
+    window.addEventListener(CHK, spy);
+    emitir(ADD, camiseta);
+    moneda('GBP');
+    emitir(ADD, camiseta);
+    pagar().click();
+    expect(spy.mock.calls[0][0].detail).toMatchObject({ moneda: 'EUR', totalImporte: 39.98, totalLineas: 2 });
+    window.removeEventListener(CHK, spy);
+  });
+
+  it('se ve el pago en curso y se puede volver al carrito', () => {
+    emitir(ADD, camiseta);
+    pagar().click();
+    expect($('[data-pago]').textContent).toContain('Pago en curso: 1 artículo · 19,99 €');
+    $('[data-a="volver"]').click();
+    expect($('[data-pago]')).toBeNull();
+    expect(pagar().disabled).toBe(false);
+  });
+
+  it('sin «Ir a pagar» no se puede confirmar, aunque haya sesión', () => {
+    entrar();
+    emitir(ADD, camiseta);
+    expect($('[data-a="ok"]').disabled).toBe(true);
+    expect($('#motivo').textContent).toContain('Ir a pagar');
+    pagar().click();
+    expect($('[data-a="ok"]').disabled).toBe(false);
+  });
+
+  it('sin sesión se puede iniciar el pago, pero no confirmar', () => {
+    const spy = vi.fn();
+    window.addEventListener(CHK, spy);
+    emitir(ADD, camiseta);
+    pagar().click();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect($('[data-a="ok"]').disabled).toBe(true);
+    expect($('#motivo').textContent).toContain('Inicia sesión');
+    window.removeEventListener(CHK, spy);
+  });
+
+  it('si cambia el carrito durante el pago, vuelve al paso de carrito', () => {
+    entrar();
+    emitir(ADD, camiseta);
+    pagar().click();
+    emitir(ADD, { productoId: 'p-2', nombre: 'Taza', precio: 7.5, cantidad: 1 });
+    expect($('[data-pago]')).toBeNull();
+    expect($('[data-a="ok"]').disabled).toBe(true);
+  });
+
+  it('el orden es checkout-iniciado@1 y después pedido-confirmado@2', () => {
+    const orden = [];
+    const a = () => orden.push('checkout');
+    const b = () => orden.push('pedido');
+    window.addEventListener(CHK, a);
+    window.addEventListener(PED2, b);
+    entrar();
+    emitir(ADD, camiseta);
+    confirmar().click();
+    expect(orden).toEqual(['checkout', 'pedido']);
+    expect($('[data-pago]')).toBeNull();
+    window.removeEventListener(CHK, a);
+    window.removeEventListener(PED2, b);
+  });
+});

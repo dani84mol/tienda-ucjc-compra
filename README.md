@@ -75,6 +75,12 @@ Cargar el módulo e incluir el Custom Element apuntando a la versión fijada `v0
 
 ---
 
+## Versión 0.4.10
+
+Añade el contrato **`ucjc:compra:checkout-iniciado@1`** (botón «Ir a pagar»). El resto de contratos que ya teníamos sigue igual.
+
+Tests: 58. Se han corregido 8 que seguían esperando el `pedido-confirmado@1` aunque desde la 0.4.6 se emite el `@2`, y se han añadido 10 del checkout. Las carpetas de las versiones ya publicadas (`v0.1.0` … `v0.4.9`) no se han modificado. `vite.config.js` impide construir encima de una versión ya publicada: si `package.json` sigue con un número que ya tiene carpeta en el repositorio, el build se para y avisa.
+
 ## 7. Contratos de Eventos y Presentación
 
 El componente se comunica a través del bus oficial del shell (`window.ucjcCampus` versión `'1'`), manteniendo respaldo automático sobre `window` (`CustomEvent`) para ejecución aislada y liberando todos sus listeners en `disconnectedCallback()`.
@@ -88,8 +94,18 @@ El componente se comunica a través del bus oficial del shell (`window.ucjcCampu
 
 ### Eventos emitidos
 
-- **`ucjc:compra:pedido-confirmado@1`**  
-  Se emite al pulsar **Confirmar pedido** con sesión iniciada y carrito con artículos. Contiene estrictamente los 5 campos canónicos del contrato (`total` calculado en céntimos enteros en euros para evitar errores de coma flotante):
+- **`ucjc:compra:checkout-iniciado@1`** (desde la 0.4.10)  
+  Se emite al pulsar **Ir a pagar**, nunca con el carrito vacío (el botón está desactivado). Lleva exactamente los 4 campos del contrato: `totalLineas` (unidades), `totalImporte`, `moneda` y `momento`. Si todo el carrito está en una moneda, el importe va en esa moneda; si mezcla monedas, va en euros. Tras pulsarlo, Compra muestra «💳 Pago en curso» y habilita **Confirmar pedido** (con sesión iniciada). Si el carrito cambia durante el pago, se vuelve al paso de carrito. [Contrato firmado](https://github.com/cesar-andress/tienda-ucjc-contratos/blob/main/eventos/ucjc-compra-checkout-iniciado%401.md)
+
+      {
+        "totalLineas": 2,
+        "totalImporte": 39.98,
+        "moneda": "EUR",
+        "momento": "2026-12-09T16:30:00.000Z"
+      }
+
+- **`ucjc:compra:pedido-confirmado@2`** (desde la 0.4.6)  
+  Se emite al pulsar **Confirmar pedido**, después de «Ir a pagar». Lleva la `moneda` y, si todo el pedido es de la misma campaña, la `campaña`. Si el carrito mezcla monedas, se emite un pedido por moneda. Desde que el `@2` está firmado ya no se emite el `@1`; su formato era este:
 
       {
         "pedidoId": "ped-1732819200000-a1b2c",
@@ -129,4 +145,4 @@ El componente se comunica a través del bus oficial del shell (`window.ucjcCampu
 El despliegue se publica en GitHub Pages manteniendo el historial de versiones:
 
 - **Web (demo):** https://dani84mol.github.io/tienda-ucjc-compra/
-- **Módulo versionado (por tag):** `https://dani84mol.github.io/tienda-ucjc-compra/v0.4.2/remote.js`
+- **Módulo versionado (por tag):** `https://dani84mol.github.io/tienda-ucjc-compra/v0.4.10/remote.js`

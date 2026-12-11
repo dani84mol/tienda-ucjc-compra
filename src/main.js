@@ -24,8 +24,10 @@ const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
 const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
 const EVT_PED_V2 = 'ucjc:compra:pedido-confirmado@2';
+// Firmado el 09/12 (v0.2.16): Compra lo manda al pulsar «Ir a pagar», nunca con el carrito vacío.
+const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 
-// pedido-confirmado@2 sigue PROPUESTO: «Mientras esté propuesto, Compra sigue emitiendo el @1».
+// pedido-confirmado@2 está firmado: se emite el @2 (con moneda y campaña) en lugar del @1.
 export const EMITIR_PEDIDO_V2 = true;
 
 const esc = (t) =>
@@ -57,6 +59,7 @@ class UcjcCompra extends HTMLElement {
   #flash = { texto: '', tipo: 'ok' };
   #deshacer = null;
   #ultimoPedido = null;
+  #enPago = false; // true desde «Ir a pagar» hasta confirmar, volver o cambiar el carrito
   #quitar = [];
 
   get #usuarioId() {
@@ -83,6 +86,7 @@ class UcjcCompra extends HTMLElement {
     else this.#lineas.push({ ...nueva, cantidad: total });
 
     this.#deshacer = null;
+    this.#enPago = false;
     const tope = total < actual + nueva.cantidad;
     this.#avisar(
       tope ? `Máximo ${MAX_POR_LINEA} unidades de «${nueva.nombre}»` : `Añadido: ${nueva.nombre}${nueva.etiqueta ? ` (${nueva.etiqueta})` : ''}`,
@@ -102,6 +106,7 @@ class UcjcCompra extends HTMLElement {
       this.#flash = { texto: '', tipo: 'ok' };
       this.#ultimoPedido = null;
       this.#deshacer = null;
+      if (!ahora) this.#enPago = false;
 
       if (ahora) {
         const lineasInvitado = antes === null ? this.#lineas : guardado.leer(null);
@@ -190,7 +195,32 @@ class UcjcCompra extends HTMLElement {
   #motivo() {
     if (!this.#lineas.length) return 'El carrito está vacío: añade un producto del catálogo para poder confirmar.';
     if (!this.#usuarioId) return 'Inicia sesión en Identidad para confirmar el pedido.';
+    if (!this.#enPago) return 'Pulsa «Ir a pagar» para revisar el pago antes de confirmar.';
     return null;
+  }
+
+  // Moneda e importe del pago: si todo el carrito está en una moneda, en esa; si mezcla monedas, en euros.
+  #resumenPago() {
+    const monedas = this.#monedasUsadas();
+    const moneda = monedas.length === 1 ? monedas[0] : 'EUR';
+    const cent = monedas.length === 1 && moneda !== 'EUR' ? this.#totalEnMoneda(moneda) : this.#totalCent();
+    return { totalLineas: this.#unidades(), totalImporte: deCent(cent), moneda };
+  }
+
+  // ---------- Emite: checkout-iniciado@1 ----------
+  #irAPagar() {
+    if (!this.#lineas.length) return; // el contrato: nunca con el carrito vacío
+    const { totalLineas, totalImporte, moneda } = this.#resumenPago();
+    // Exactamente los 4 campos del contrato.
+    emitir(EVT_CHECKOUT, { totalLineas, totalImporte, moneda, momento: new Date().toISOString() });
+    this.#enPago = true;
+    this.#deshacer = null;
+    this.#avisar(this.#usuarioId ? 'Pago iniciado: revisa el pedido y pulsa «Confirmar pedido».' : 'Pago iniciado.');
+  }
+
+  #volverAlCarrito() {
+    this.#enPago = false;
+    this.#avisar('');
   }
 
   // ---------- Emite: pedido-confirmado@1 (o @2 si pasa a firmado, sustituyendo al @1) ----------
@@ -210,6 +240,7 @@ class UcjcCompra extends HTMLElement {
 
     this.#lineas = [];
     this.#deshacer = null;
+    this.#enPago = false;
     this.#ultimoPedido = { ...detailV1, detalle: lineas };
 
     if (EMITIR_PEDIDO_V2) {
@@ -254,6 +285,7 @@ class UcjcCompra extends HTMLElement {
       return;
     }
     l.cantidad += delta;
+    this.#enPago = false;
     if (l.cantidad < 1) {
       this.#lineas = this.#lineas.filter((x) => x !== l);
       this.#avisar(`Quitado: ${l.nombre}`);
@@ -266,6 +298,7 @@ class UcjcCompra extends HTMLElement {
     if (!this.#lineas.length) return;
     this.#deshacer = this.#lineas.map((l) => ({ ...l }));
     this.#lineas = [];
+    this.#enPago = false;
     this.#avisar('Carrito vaciado.');
   }
 
@@ -286,6 +319,8 @@ class UcjcCompra extends HTMLElement {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.a === 'ok') this.#confirmar();
+    else if (b.dataset.a === 'pagar') this.#irAPagar();
+    else if (b.dataset.a === 'volver') this.#volverAlCarrito();
     else if (b.dataset.a === 'vaciar') this.#vaciar();
     else if (b.dataset.a === 'deshacer') this.#recuperar();
     else if (b.dataset.mas) this.#cambiar(b.dataset.mas, +1);
@@ -314,6 +349,7 @@ class UcjcCompra extends HTMLElement {
 
     const motivo = this.#motivo();
     const hay = this.#lineas.length > 0;
+    const pago = this.#enPago && hay ? this.#resumenPago() : null;
     const unidades = this.#unidades();
     const u = this.#usuario;
     const c = this.#campana;
@@ -377,7 +413,7 @@ class UcjcCompra extends HTMLElement {
       <main><div class="contenido">
         <ol class="pasos" aria-label="Progreso de la compra">
           <li class="${hay ? 'hecho' : ''}">1. Carrito</li>
-          <li class="${u ? 'hecho' : ''}">2. Sesión</li>
+          <li class="${this.#enPago ? 'hecho' : ''}">2. Pago</li>
           <li class="${motivo ? '' : 'hecho'}">3. Confirmar</li>
         </ol>
         <h2>Carrito</h2>
@@ -391,8 +427,12 @@ class UcjcCompra extends HTMLElement {
             ${enCampana ? `<p class="total" data-en-campana><small>Artículos con descuento de campaña</small><span>${enCampana}</span></p>` : ''}
             ${totales}
           </div>
+          ${pago ? `<p class="pago" role="status" data-pago>💳 Pago en curso: ${pago.totalLineas} artículo${pago.totalLineas === 1 ? '' : 's'} · ${importe(aCent(pago.totalImporte), pago.moneda)}</p>` : ''}
           <div class="row">
             <button type="button" data-a="vaciar" ${hay ? '' : 'disabled'}>Vaciar</button>
+            ${this.#enPago
+              ? '<button type="button" data-a="volver">Volver al carrito</button>'
+              : `<button type="button" data-a="pagar" class="main" ${hay ? '' : 'disabled aria-describedby="motivo"'}>Ir a pagar</button>`}
             <button type="button" data-a="ok" class="main" ${motivo ? 'disabled aria-describedby="motivo"' : ''}>Confirmar pedido</button>
           </div>
           ${motivo ? `<p id="motivo" class="motivo">${motivo}</p>` : ''}
@@ -411,4 +451,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.9' };
+export default { nombre: 'compra', version: '0.4.10' };

@@ -109,6 +109,12 @@ export const ESTILOS = `
   button:disabled { cursor: not-allowed; opacity: 0.55; }
   button:focus-visible { outline: 3px solid var(--ucjc-brand-bright, #146b7a); outline-offset: 2px; }
 
+  .pago {
+    margin: 0 0 var(--ucjc-space, 0.75rem); padding: 0.5rem var(--ucjc-space, 0.75rem);
+    border-radius: var(--ucjc-radius, 6px); font-weight: 700;
+    background: var(--ucjc-brand-bright, #146b7a); color: var(--ucjc-panel, #fbfcfb);
+  }
+  button.main + button.main { margin-left: 0; }
   .motivo { margin: var(--ucjc-space, 0.75rem) 0 0; font-size: 0.9rem; color: var(--ucjc-warn, #8a3a3a); text-align: right; }
   .ok { margin: var(--ucjc-space, 0.75rem) 0 0; font-size: 0.9rem; color: var(--ucjc-leaf, #2f6f4e); min-height: 1.2em; }
   .ok.aviso { color: var(--ucjc-warn, #8a3a3a); }
