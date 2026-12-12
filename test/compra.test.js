@@ -33,7 +33,7 @@ describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
   const pagar = () => $('[data-a="pagar"]');
-  // Desde la v0.4.12 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
+  // Desde la v0.4.13 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
   const confirmar = () => {
     if (pagar() && !pagar().disabled) pagar().click();
     return $('[data-a="ok"]');
@@ -50,7 +50,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.12' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.4.13' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -96,7 +96,7 @@ describe('ucjc-compra · Compra C', () => {
     expect(confirmar().disabled).toBe(false);
     salir();
     expect(confirmar().disabled).toBe(true);
-    expect($('.chip').textContent).toBe('Sin sesión');
+    expect($('.chip').textContent).toBe('Invitado');
   });
 
   it('los botones + y − cambian la cantidad y quitan la línea al llegar a 0', () => {
@@ -299,6 +299,15 @@ describe('ucjc-compra · Compra C', () => {
     bf(false);
     emitir(ADD, { productoId: 'p-3', nombre: 'Llavero', precio: 5, cantidad: 1 });
     expect(el.shadowRoot.querySelectorAll('.etiqueta.bf').length).toBe(2);
+  });
+
+  it('si Black Friday está activo pero un producto tiene descuento 0 %, no lleva etiqueta de campaña', () => {
+    bf(true);
+    emitir('ucjc:interno:producto-sin-descuento', { productoId: 'p-sin' });
+    emitir(ADD, { productoId: 'p-sin', nombre: 'Producto sin dto', precio: 25, cantidad: 1 });
+    expect(lineas()).toEqual([L('p-sin')]);
+    expect($('.etiqueta.bf')).toBeNull();
+    expect($('[data-en-campana]')).toBeNull();
   });
 
   it('ignora una campaña mal formada', () => {
@@ -526,6 +535,7 @@ describe('ucjc-compra · Compra C', () => {
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
     expect(lineas()).toEqual([L('p-1'), L('p-2')]);
   });
+
   // ---------- checkout-iniciado@1 (v0.4.10) ----------
 
   it('«Ir a pagar» manda checkout-iniciado@1 con los 4 campos de la ficha', () => {
@@ -590,6 +600,15 @@ describe('ucjc-compra · Compra C', () => {
     expect(pagar().disabled).toBe(false);
   });
 
+  it('al recibir ucjc:interno:seguir-comprando cierra el pago en curso', () => {
+    emitir(ADD, camiseta);
+    pagar().click();
+    expect($('[data-pago]')).not.toBeNull();
+    emitir('ucjc:interno:seguir-comprando');
+    expect($('[data-pago]')).toBeNull();
+    expect(pagar().disabled).toBe(false);
+  });
+
   it('sin «Ir a pagar» no se puede confirmar, aunque haya sesión', () => {
     entrar();
     emitir(ADD, camiseta);
@@ -634,7 +653,7 @@ describe('ucjc-compra · Compra C', () => {
     window.removeEventListener(PED2, b);
   });
 
-  // ---------- carrito-cambiado@1 (v0.4.12) ----------
+  // ---------- carrito-cambiado@1 (v0.4.13) ----------
 
   it('emite carrito-cambiado@1 al añadir, modificar, vaciar, recuperar y confirmar', () => {
     const eventos = [];

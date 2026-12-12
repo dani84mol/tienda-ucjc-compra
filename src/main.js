@@ -28,6 +28,8 @@ const EVT_PED_V2 = 'ucjc:compra:pedido-confirmado@2';
 const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 const EVT_CARRITO = 'ucjc:compra:carrito-cambiado@1';
 const EVT_LISTA_PEDIDOS = 'ucjc:datos:lista-pedidos-cambiada@1';
+const EVT_SEGUIR_COMPRANDO = 'ucjc:interno:seguir-comprando';
+const EVT_SIN_DESCUENTO = 'ucjc:interno:producto-sin-descuento';
 
 // pedido-confirmado@2 está firmado: se emite el @2 (con moneda y campaña) en lugar del @1.
 export const EMITIR_PEDIDO_V2 = true;
@@ -99,6 +101,7 @@ class UcjcCompra extends HTMLElement {
   #listaPedidos = null;
   #pedidosPendientesSync = null;
   #pedidoSincronizado = false;
+  #sinDescuentoId = null;
   #quitar = [];
 
   get #usuarioId() {
@@ -126,11 +129,15 @@ class UcjcCompra extends HTMLElement {
       console.warn(`[compra] ${EVT_ADD} con datos que no cumplen el contrato; se ignora`, e.detail);
       return;
     }
+    const sinDescuento = this.#sinDescuentoId === p.productoId;
+    this.#sinDescuentoId = null;
+    const aplicaCampana = this.#campana && !sinDescuento;
+
     const nueva = {
       ...p,
       moneda: this.#moneda,
-      campana: this.#campana?.codigo ?? null,
-      etiqueta: this.#campana?.etiqueta ?? null,
+      campana: aplicaCampana ? this.#campana.codigo : null,
+      etiqueta: aplicaCampana ? this.#campana.etiqueta : null,
     };
     const existente = this.#lineas.find((l) => claveLinea(l) === claveLinea(nueva));
     const actual = existente ? existente.cantidad : 0;
@@ -212,7 +219,7 @@ class UcjcCompra extends HTMLElement {
     this.#pintar();
   };
 
-    // ---------- Escucha: lista-pedidos-cambiada@1 ----------
+  // ---------- Escucha: lista-pedidos-cambiada@1 ----------
   #onListaPedidos = (e) => {
     const d = e.detail;
 
@@ -240,6 +247,17 @@ class UcjcCompra extends HTMLElement {
     this.#pintar();
   };
 
+  // ---------- Sincronización interna con Descubrimiento ----------
+  #onSeguirComprando = () => {
+    if (this.#enPago) {
+      this.#enPago = false;
+      this.#avisar('');
+    }
+  };
+
+  #onSinDescuento = (e) => {
+    this.#sinDescuentoId = e.detail?.productoId ?? null;
+  };
 
   connectedCallback() {
     if (!campus()) console.warn('[compra] sin campus: se usan los valores de reserva y window.dispatchEvent');
@@ -248,12 +266,16 @@ class UcjcCompra extends HTMLElement {
       this.shadowRoot.addEventListener('click', (e) => this.#clic(e));
     }
     this.#quitar.forEach((q) => q());
+    window.addEventListener(EVT_SEGUIR_COMPRANDO, this.#onSeguirComprando);
+    window.addEventListener(EVT_SIN_DESCUENTO, this.#onSinDescuento);
     this.#quitar = [
       escuchar(EVT_ADD, this.#onAdd),
       escuchar(EVT_SES, this.#onSes),
       escuchar(EVT_CAMPANA, this.#onCampana),
       escuchar(EVT_MONEDA, this.#onMoneda),
       escuchar(EVT_LISTA_PEDIDOS, this.#onListaPedidos),
+      () => window.removeEventListener(EVT_SEGUIR_COMPRANDO, this.#onSeguirComprando),
+      () => window.removeEventListener(EVT_SIN_DESCUENTO, this.#onSinDescuento),
     ];
     this.#pintar();
     this.#notificarCarrito();
@@ -330,21 +352,21 @@ class UcjcCompra extends HTMLElement {
     this.#lineas = [];
     this.#deshacer = null;
     this.#enPago = false;
-   this.#ultimoPedido = { ...detailV1, detalle: lineas };
+    this.#ultimoPedido = { ...detailV1, detalle: lineas };
 
-const monedas = this.#monedasUsadas(lineas);
-const idsEmitidos = EMITIR_PEDIDO_V2
-  ? monedas.map((m) => monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`)
-  : [pedidoBaseId];
+    const monedas = this.#monedasUsadas(lineas);
+    const idsEmitidos = EMITIR_PEDIDO_V2
+      ? monedas.map((m) => (monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`))
+      : [pedidoBaseId];
 
-this.#pedidosPendientesSync = {
-  usuarioId: this.#usuarioId,
-  pedidoIds: new Set(idsEmitidos),
-};
-this.#pedidoSincronizado = false;
+    this.#pedidosPendientesSync = {
+      usuarioId: this.#usuarioId,
+      pedidoIds: new Set(idsEmitidos),
+    };
+    this.#pedidoSincronizado = false;
 
-if (EMITIR_PEDIDO_V2) {
-  monedas.forEach((m) => {
+    if (EMITIR_PEDIDO_V2) {
+      monedas.forEach((m) => {
         const sublineas = lineas.filter((l) => l.moneda === m);
         const pedidoId = monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`;
         emitir(EVT_PED_V2, this.#detalleV2({ pedidoId, usuarioId: this.#usuarioId, creadoEn }, sublineas, m));
@@ -492,36 +514,35 @@ if (EMITIR_PEDIDO_V2) {
         (monedas.length > 1 ? '<p class="sub" data-separado>Cada moneda se paga por separado: sus importes no se suman entre sí.</p>' : '')
       : `<p class="total final"><small>0 artículos</small><b>Total a pagar: <span data-total>${importe(0)}</span></b></p>`;
     const enCampana = this.#lineas.filter((l) => l.campana).reduce((s, l) => s + l.cantidad, 0);
-    const p =this.#ultimoPedido;
+    const p = this.#ultimoPedido;
     const pendienteActual = Boolean(
-    p &&
-    this.#pedidosPendientesSync &&
-    this.#pedidosPendientesSync.usuarioId === this.#usuarioId,
-  );
+      p &&
+      this.#pedidosPendientesSync &&
+      this.#pedidosPendientesSync.usuarioId === this.#usuarioId,
+    );
 
-  const lista = this.#listaPedidos;
-  let estadoLista = '';
+    const lista = this.#listaPedidos;
+    let estadoLista = '';
 
-  if (lista && lista.usuarioId === this.#usuarioId) {
-    const cantidad = `${lista.totalPedidos} ${
-      lista.totalPedidos === 1 ? 'pedido' : 'pedidos'
-    }`;
+    if (lista && lista.usuarioId === this.#usuarioId) {
+      const cantidad = `${lista.totalPedidos} ${
+        lista.totalPedidos === 1 ? 'pedido' : 'pedidos'
+      }`;
 
-    const ultimo = lista.ultimoPedidoId
-      ? `Último pedido registrado: ${esc(lista.ultimoPedidoId)}.`
-      : 'No hay pedidos registrados.';
+      const ultimo = lista.ultimoPedidoId
+        ? `Último pedido registrado: ${esc(lista.ultimoPedidoId)}.`
+        : 'No hay pedidos registrados.';
 
-    const detalle = pendienteActual
-      ? this.#pedidoSincronizado
-        ? 'El pedido recién confirmado ya aparece en Mis pedidos.'
-        : `El pedido recién confirmado todavía no aparece en Mis pedidos. ${ultimo}`
-      : ultimo;
+      const detalle = pendienteActual
+        ? this.#pedidoSincronizado
+          ? 'El pedido recién confirmado ya aparece en Mis pedidos.'
+          : `El pedido recién confirmado todavía no aparece en Mis pedidos. ${ultimo}`
+        : ultimo;
 
-    estadoLista = `Datos ha actualizado Mis pedidos: ${cantidad}. ${detalle}`;
-  } else if (pendienteActual) {
-    estadoLista = 'Pedido confirmado. Esperando que Datos actualice Mis pedidos.';
-  }
-
+      estadoLista = `Datos ha actualizado Mis pedidos: ${cantidad}. ${detalle}`;
+    } else if (pendienteActual) {
+      estadoLista = 'Pedido confirmado. Esperando que Datos actualice Mis pedidos.';
+    }
 
     const resumen = p
       ? `<section class="resumen" aria-label="Último pedido confirmado">
@@ -540,7 +561,7 @@ if (EMITIR_PEDIDO_V2) {
       <style>${ESTILOS}</style>
       <header>
         <h1>UCJC Compra${unidades ? ` <span class="contador" aria-label="${unidades} artículos en el carrito">${unidades}</span>` : ''}</h1>
-        <span class="chip ${u ? '' : 'sin'}" title="${u ? esc(u.email) : ''}">${u ? `Sesión: ${esc(u.nombre || u.email || u.id)}` : 'Sin sesión'}</span>
+        <span class="chip ${u ? '' : 'sin'}" title="${u ? esc(u.email) : ''}">${u ? `Sesión: ${esc(u.nombre || u.email || u.id)}` : 'Invitado'}</span>
       </header>
       ${c ? `<div class="campana" role="status" data-campana-activa="${esc(c.codigo)}">🏷️ ${esc(c.etiqueta)} activo <small>Los productos que añadas ahora llevan el descuento de la campaña.</small></div>` : ''}
       <main><div class="contenido">
@@ -585,4 +606,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.12' };
+export default { nombre: 'compra', version: '0.4.13' };
