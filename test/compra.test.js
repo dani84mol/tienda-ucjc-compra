@@ -15,8 +15,17 @@ const MON = 'ucjc:descubrimiento:moneda-cambiada@1';
 const PED2 = 'ucjc:compra:pedido-confirmado@2';
 const CHK = 'ucjc:compra:checkout-iniciado@1';
 const CARR = 'ucjc:compra:carrito-cambiado@1';
+const LISTA = 'ucjc:datos:lista-pedidos-cambiada@1';
 const bf = (activa) => emitir(CAMP, { activa, codigo: 'black-friday-2026', etiqueta: 'Black Friday UCJC', momento: new Date().toISOString() });
 const moneda = (m) => emitir(MON, { moneda: m, momento: new Date().toISOString() });
+const listaDatos = (cambios = {}) =>
+  emitir(LISTA, {
+    usuarioId: 'u-demo',
+    totalPedidos: 1,
+    ultimoPedidoId: 'PED-ANTERIOR',
+    momento: new Date().toISOString(),
+    ...cambios,
+  });
 // Clave de línea: producto | moneda | campaña
 const L = (id, m = 'EUR', c = '') => `${id}|${m}|${c}`;
 
@@ -24,7 +33,7 @@ describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
   const pagar = () => $('[data-a="pagar"]');
-  // Desde la v0.4.11 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
+  // Desde la v0.4.12 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
   const confirmar = () => {
     if (pagar() && !pagar().disabled) pagar().click();
     return $('[data-a="ok"]');
@@ -41,7 +50,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.11' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.4.12' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -448,7 +457,7 @@ describe('ucjc-compra · Compra C', () => {
     otro.shadowRoot.querySelector('[data-a="ok"]').click();
     expect(emitidos).toEqual([CARR, CARR, CARR, CHK, PED2, CARR]);
     otro.remove();
-    expect(quitados.sort()).toEqual([ADD, CAMP, SES, MON].sort());
+    expect(quitados.sort()).toEqual([ADD, CAMP, SES, MON, LISTA].sort());
   });
 
   it('sin ucjcCampus avisa por consola y sigue funcionando con window', () => {
@@ -517,8 +526,7 @@ describe('ucjc-compra · Compra C', () => {
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
     expect(lineas()).toEqual([L('p-1'), L('p-2')]);
   });
-
-  // ---------- checkout-iniciado@1 (v0.4.11) ----------
+  // ---------- checkout-iniciado@1 (v0.4.10) ----------
 
   it('«Ir a pagar» manda checkout-iniciado@1 con los 4 campos de la ficha', () => {
     const spy = vi.fn();
@@ -626,7 +634,7 @@ describe('ucjc-compra · Compra C', () => {
     window.removeEventListener(PED2, b);
   });
 
-  // ---------- carrito-cambiado@1 (v0.4.11) ----------
+  // ---------- carrito-cambiado@1 (v0.4.12) ----------
 
   it('emite carrito-cambiado@1 al añadir, modificar, vaciar, recuperar y confirmar', () => {
     const eventos = [];

@@ -27,6 +27,7 @@ const EVT_PED_V2 = 'ucjc:compra:pedido-confirmado@2';
 // Firmado el 09/12 (v0.2.16): Compra lo manda al pulsar «Ir a pagar», nunca con el carrito vacío.
 const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 const EVT_CARRITO = 'ucjc:compra:carrito-cambiado@1';
+const EVT_LISTA_PEDIDOS = 'ucjc:datos:lista-pedidos-cambiada@1';
 
 // pedido-confirmado@2 está firmado: se emite el @2 (con moneda y campaña) en lugar del @1.
 export const EMITIR_PEDIDO_V2 = true;
@@ -35,6 +36,39 @@ const esc = (t) =>
   String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const hora = (iso) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+
+// Valida lista-pedidos-cambiada@1: exactamente sus cuatro campos obligatorios.
+function listaPedidosValida(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+
+  const claves = Object.keys(d).sort();
+  if (claves.join('|') !== 'momento|totalPedidos|ultimoPedidoId|usuarioId') return false;
+
+  const usuarioValido =
+    d.usuarioId === null ||
+    (typeof d.usuarioId === 'string' && d.usuarioId.trim().length > 0);
+
+  const ultimoPedidoValido =
+    d.ultimoPedidoId === null ||
+    (typeof d.ultimoPedidoId === 'string' && d.ultimoPedidoId.trim().length > 0);
+
+  const momentoValido =
+    typeof d.momento === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(d.momento) &&
+    Number.isFinite(Date.parse(d.momento));
+
+  if (!usuarioValido || !ultimoPedidoValido || !momentoValido) return false;
+  if (!Number.isInteger(d.totalPedidos) || d.totalPedidos < 0) return false;
+
+  if (d.totalPedidos === 0 && d.ultimoPedidoId !== null) return false;
+  if (d.totalPedidos > 0 && d.ultimoPedidoId === null) return false;
+
+  if (d.usuarioId === null && (d.totalPedidos !== 0 || d.ultimoPedidoId !== null)) {
+    return false;
+  }
+
+  return true;
+}
 
 // ---------- Campus (presentacion-campus@1) ----------
 const campus = () => (globalThis.window?.ucjcCampus?.version === '1' ? window.ucjcCampus : null);
@@ -62,6 +96,9 @@ class UcjcCompra extends HTMLElement {
   #deshacer = null;
   #ultimoPedido = null;
   #enPago = false; // true desde «Ir a pagar» hasta confirmar, volver o cambiar el carrito
+  #listaPedidos = null;
+  #pedidosPendientesSync = null;
+  #pedidoSincronizado = false;
   #quitar = [];
 
   get #usuarioId() {
@@ -122,6 +159,9 @@ class UcjcCompra extends HTMLElement {
     if (antes !== ahora) {
       this.#flash = { texto: '', tipo: 'ok' };
       this.#ultimoPedido = null;
+      this.#listaPedidos = null;
+      this.#pedidosPendientesSync = null;
+      this.#pedidoSincronizado = false;
       this.#deshacer = null;
       if (!ahora) this.#enPago = false;
 
@@ -172,6 +212,35 @@ class UcjcCompra extends HTMLElement {
     this.#pintar();
   };
 
+    // ---------- Escucha: lista-pedidos-cambiada@1 ----------
+  #onListaPedidos = (e) => {
+    const d = e.detail;
+
+    if (!listaPedidosValida(d)) {
+      console.warn(
+        `[compra] ${EVT_LISTA_PEDIDOS} con datos que no cumplen el contrato; se ignora`,
+        d,
+      );
+      return;
+    }
+
+    // Evita mostrar actualizaciones pertenecientes a otra sesión.
+    if (d.usuarioId !== this.#usuarioId) return;
+
+    this.#listaPedidos = { ...d };
+
+    const pendiente = this.#pedidosPendientesSync;
+    this.#pedidoSincronizado = Boolean(
+      pendiente &&
+      pendiente.usuarioId === d.usuarioId &&
+      d.ultimoPedidoId !== null &&
+      pendiente.pedidoIds.has(d.ultimoPedidoId),
+    );
+
+    this.#pintar();
+  };
+
+
   connectedCallback() {
     if (!campus()) console.warn('[compra] sin campus: se usan los valores de reserva y window.dispatchEvent');
     if (!this.shadowRoot) {
@@ -184,6 +253,7 @@ class UcjcCompra extends HTMLElement {
       escuchar(EVT_SES, this.#onSes),
       escuchar(EVT_CAMPANA, this.#onCampana),
       escuchar(EVT_MONEDA, this.#onMoneda),
+      escuchar(EVT_LISTA_PEDIDOS, this.#onListaPedidos),
     ];
     this.#pintar();
     this.#notificarCarrito();
@@ -260,11 +330,21 @@ class UcjcCompra extends HTMLElement {
     this.#lineas = [];
     this.#deshacer = null;
     this.#enPago = false;
-    this.#ultimoPedido = { ...detailV1, detalle: lineas };
+   this.#ultimoPedido = { ...detailV1, detalle: lineas };
 
-    if (EMITIR_PEDIDO_V2) {
-      const monedas = this.#monedasUsadas(lineas);
-      monedas.forEach((m) => {
+const monedas = this.#monedasUsadas(lineas);
+const idsEmitidos = EMITIR_PEDIDO_V2
+  ? monedas.map((m) => monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`)
+  : [pedidoBaseId];
+
+this.#pedidosPendientesSync = {
+  usuarioId: this.#usuarioId,
+  pedidoIds: new Set(idsEmitidos),
+};
+this.#pedidoSincronizado = false;
+
+if (EMITIR_PEDIDO_V2) {
+  monedas.forEach((m) => {
         const sublineas = lineas.filter((l) => l.moneda === m);
         const pedidoId = monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`;
         emitir(EVT_PED_V2, this.#detalleV2({ pedidoId, usuarioId: this.#usuarioId, creadoEn }, sublineas, m));
@@ -412,8 +492,37 @@ class UcjcCompra extends HTMLElement {
         (monedas.length > 1 ? '<p class="sub" data-separado>Cada moneda se paga por separado: sus importes no se suman entre sí.</p>' : '')
       : `<p class="total final"><small>0 artículos</small><b>Total a pagar: <span data-total>${importe(0)}</span></b></p>`;
     const enCampana = this.#lineas.filter((l) => l.campana).reduce((s, l) => s + l.cantidad, 0);
+    const p =this.#ultimoPedido;
+    const pendienteActual = Boolean(
+    p &&
+    this.#pedidosPendientesSync &&
+    this.#pedidosPendientesSync.usuarioId === this.#usuarioId,
+  );
 
-    const p = this.#ultimoPedido;
+  const lista = this.#listaPedidos;
+  let estadoLista = '';
+
+  if (lista && lista.usuarioId === this.#usuarioId) {
+    const cantidad = `${lista.totalPedidos} ${
+      lista.totalPedidos === 1 ? 'pedido' : 'pedidos'
+    }`;
+
+    const ultimo = lista.ultimoPedidoId
+      ? `Último pedido registrado: ${esc(lista.ultimoPedidoId)}.`
+      : 'No hay pedidos registrados.';
+
+    const detalle = pendienteActual
+      ? this.#pedidoSincronizado
+        ? 'El pedido recién confirmado ya aparece en Mis pedidos.'
+        : `El pedido recién confirmado todavía no aparece en Mis pedidos. ${ultimo}`
+      : ultimo;
+
+    estadoLista = `Datos ha actualizado Mis pedidos: ${cantidad}. ${detalle}`;
+  } else if (pendienteActual) {
+    estadoLista = 'Pedido confirmado. Esperando que Datos actualice Mis pedidos.';
+  }
+
+
     const resumen = p
       ? `<section class="resumen" aria-label="Último pedido confirmado">
           <h3>✅ Pedido confirmado</h3>
@@ -465,6 +574,7 @@ class UcjcCompra extends HTMLElement {
           }</p>
         </div>
         ${resumen}
+        ${estadoLista ? `<p class="sub" role="status" data-lista-pedidos>${estadoLista}</p>` : ''}
       </div></main>`;
 
     if (claveFoco) r.querySelector(claveFoco)?.focus();
@@ -475,4 +585,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.11' };
+export default { nombre: 'compra', version: '0.4.12' };
