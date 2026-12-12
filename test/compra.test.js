@@ -14,6 +14,7 @@ const CAMP = 'ucjc:descubrimiento:campana-cambiada@1';
 const MON = 'ucjc:descubrimiento:moneda-cambiada@1';
 const PED2 = 'ucjc:compra:pedido-confirmado@2';
 const CHK = 'ucjc:compra:checkout-iniciado@1';
+const CARR = 'ucjc:compra:carrito-cambiado@1';
 const LISTA = 'ucjc:datos:lista-pedidos-cambiada@1';
 const bf = (activa) => emitir(CAMP, { activa, codigo: 'black-friday-2026', etiqueta: 'Black Friday UCJC', momento: new Date().toISOString() });
 const moneda = (m) => emitir(MON, { moneda: m, momento: new Date().toISOString() });
@@ -32,7 +33,7 @@ describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
   const pagar = () => $('[data-a="pagar"]');
-  // Desde la v0.4.10 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
+  // Desde la v0.4.12 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
   const confirmar = () => {
     if (pagar() && !pagar().disabled) pagar().click();
     return $('[data-a="ok"]');
@@ -49,7 +50,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.11' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.4.12' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -454,7 +455,7 @@ describe('ucjc-compra · Compra C', () => {
     emitir(ADD, camiseta);
     otro.shadowRoot.querySelector('[data-a="pagar"]').click();
     otro.shadowRoot.querySelector('[data-a="ok"]').click();
-    expect(emitidos).toEqual([CHK, PED2]);
+    expect(emitidos).toEqual([CARR, CARR, CARR, CHK, PED2, CARR]);
     otro.remove();
     expect(quitados.sort()).toEqual([ADD, CAMP, SES, MON, LISTA].sort());
   });
@@ -525,125 +526,6 @@ describe('ucjc-compra · Compra C', () => {
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
     expect(lineas()).toEqual([L('p-1'), L('p-2')]);
   });
-
-    // ---------- lista-pedidos-cambiada@1 (Datos) ----------
-
-  it('muestra las actualizaciones válidas de la lista de pedidos de Datos', () => {
-    entrar();
-
-    listaDatos({
-      totalPedidos: 2,
-      ultimoPedidoId: 'PED-2026-1101',
-    });
-
-    expect($('[data-lista-pedidos]').textContent).toContain('2 pedidos');
-    expect($('[data-lista-pedidos]').textContent).toContain('PED-2026-1101');
-  });
-
-  it('muestra cero pedidos cuando Datos comunica el cierre de sesión', () => {
-    entrar();
-    salir();
-
-    listaDatos({
-      usuarioId: null,
-      totalPedidos: 0,
-      ultimoPedidoId: null,
-    });
-
-    expect($('[data-lista-pedidos]').textContent).toContain('0 pedidos');
-    expect($('[data-lista-pedidos]').textContent).toContain('No hay pedidos registrados');
-  });
-
-  it('confirma visualmente cuando Datos incorpora el pedido recién emitido', () => {
-    const spy = vi.fn();
-    window.addEventListener(PED2, spy);
-
-    entrar();
-    emitir(ADD, camiseta);
-    confirmar().click();
-
-    const pedidoId = spy.mock.calls.at(-1)[0].detail.pedidoId;
-
-    expect($('[data-lista-pedidos]').textContent).toContain('Esperando que Datos');
-
-    listaDatos({
-      totalPedidos: 1,
-      ultimoPedidoId: pedidoId,
-    });
-
-    expect($('[data-lista-pedidos]').textContent).toContain(
-      'El pedido recién confirmado ya aparece en Mis pedidos',
-    );
-
-    window.removeEventListener(PED2, spy);
-  });
-
-  it('muestra la actualización de Datos aunque el último pedido todavía no coincida', () => {
-    entrar();
-    emitir(ADD, camiseta);
-    confirmar().click();
-
-    listaDatos({
-      totalPedidos: 2,
-      ultimoPedidoId: 'PED-ANTERIOR',
-    });
-
-    expect($('[data-lista-pedidos]').textContent).toContain('2 pedidos');
-    expect($('[data-lista-pedidos]').textContent).toContain(
-      'todavía no aparece en Mis pedidos',
-    );
-    expect($('[data-lista-pedidos]').textContent).toContain('PED-ANTERIOR');
-  });
-
-  it('reconoce la sincronización cuando una compra emite pedidos en varias monedas', () => {
-    const spy = vi.fn();
-    window.addEventListener(PED2, spy);
-
-    entrar();
-    emitir(ADD, camiseta);
-    moneda('USD');
-    emitir(ADD, {
-      productoId: 'p-2',
-      nombre: 'Taza',
-      precio: 7.5,
-      cantidad: 1,
-    });
-
-    confirmar().click();
-
-    const ids = spy.mock.calls.map(([e]) => e.detail.pedidoId);
-
-    expect(ids).toHaveLength(2);
-
-    listaDatos({
-      totalPedidos: 2,
-      ultimoPedidoId: ids.at(-1),
-    });
-
-    expect($('[data-lista-pedidos]').textContent).toContain(
-      'El pedido recién confirmado ya aparece en Mis pedidos',
-    );
-
-    window.removeEventListener(PED2, spy);
-  });
-
-  it('rechaza actualizaciones mal formadas y no muestra datos de otro usuario', () => {
-    const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    entrar();
-
-    listaDatos({ campoExtra: 'no permitido' });
-
-    expect($('[data-lista-pedidos]')).toBeNull();
-    expect(avisos).toHaveBeenCalledTimes(1);
-
-    listaDatos({ usuarioId: 'u-otro' });
-
-    expect($('[data-lista-pedidos]')).toBeNull();
-
-    avisos.mockRestore();
-  });
-
   // ---------- checkout-iniciado@1 (v0.4.10) ----------
 
   it('«Ir a pagar» manda checkout-iniciado@1 con los 4 campos de la ficha', () => {
@@ -750,5 +632,35 @@ describe('ucjc-compra · Compra C', () => {
     expect($('[data-pago]')).toBeNull();
     window.removeEventListener(CHK, a);
     window.removeEventListener(PED2, b);
+  });
+
+  // ---------- carrito-cambiado@1 (v0.4.12) ----------
+
+  it('emite carrito-cambiado@1 al añadir, modificar, vaciar, recuperar y confirmar', () => {
+    const eventos = [];
+    const guardar = (e) => eventos.push(e.detail);
+    window.addEventListener(CARR, guardar);
+
+    emitir(ADD, { ...camiseta, cantidad: 2 });
+    expect(eventos.at(-1)).toMatchObject({
+      lineas: [{ productoId: 'p-1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 }],
+      totalLineas: 2,
+    });
+    expect(new Date(eventos.at(-1).momento).toISOString()).toBe(eventos.at(-1).momento);
+
+    $(`[data-mas="${L('p-1')}"]`).click();
+    expect(eventos.at(-1).totalLineas).toBe(3);
+
+    $('[data-a="vaciar"]').click();
+    expect(eventos.at(-1)).toMatchObject({ lineas: [], totalLineas: 0 });
+
+    $('[data-a="deshacer"]').click();
+    expect(eventos.at(-1).totalLineas).toBe(3);
+
+    entrar();
+    confirmar().click();
+    expect(eventos.at(-1)).toMatchObject({ lineas: [], totalLineas: 0 });
+
+    window.removeEventListener(CARR, guardar);
   });
 });

@@ -26,6 +26,7 @@ const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
 const EVT_PED_V2 = 'ucjc:compra:pedido-confirmado@2';
 // Firmado el 09/12 (v0.2.16): Compra lo manda al pulsar «Ir a pagar», nunca con el carrito vacío.
 const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
+const EVT_CARRITO = 'ucjc:compra:carrito-cambiado@1';
 const EVT_LISTA_PEDIDOS = 'ucjc:datos:lista-pedidos-cambiada@1';
 
 // pedido-confirmado@2 está firmado: se emite el @2 (con moneda y campaña) en lugar del @1.
@@ -80,6 +81,7 @@ function escuchar(nombre, manejador) {
 }
 
 function emitir(nombre, detail) {
+  console.log('[evento ucjc]', nombre, detail);
   const c = campus();
   if (c) c.emitir(nombre, detail);
   else window.dispatchEvent(new CustomEvent(nombre, { detail }));
@@ -101,6 +103,20 @@ class UcjcCompra extends HTMLElement {
 
   get #usuarioId() {
     return this.#usuario?.id ?? null;
+  }
+
+  // ---------- Emite: carrito-cambiado@1 ----------
+  #notificarCarrito() {
+    emitir(EVT_CARRITO, {
+      lineas: this.#lineas.map(({ productoId, nombre, precio, cantidad }) => ({
+        productoId,
+        nombre,
+        precio,
+        cantidad,
+      })),
+      totalLineas: this.#unidades(),
+      momento: new Date().toISOString(),
+    });
   }
 
   // ---------- Escucha: anadir-al-carrito@1 ----------
@@ -129,6 +145,7 @@ class UcjcCompra extends HTMLElement {
       tope ? `Máximo ${MAX_POR_LINEA} unidades de «${nueva.nombre}»` : `Añadido: ${nueva.nombre}${nueva.etiqueta ? ` (${nueva.etiqueta})` : ''}`,
       tope ? 'aviso' : 'ok',
     );
+    this.#notificarCarrito();
   };
 
   // ---------- Escucha: sesion-cambiada@1 ----------
@@ -160,6 +177,7 @@ class UcjcCompra extends HTMLElement {
         if (antes) guardado.escribir(this.#lineas, antes);
         this.#lineas = guardado.leer(null);
       }
+      this.#notificarCarrito();
     }
 
     this.#pintar();
@@ -238,6 +256,7 @@ class UcjcCompra extends HTMLElement {
       escuchar(EVT_LISTA_PEDIDOS, this.#onListaPedidos),
     ];
     this.#pintar();
+    this.#notificarCarrito();
   }
 
   disconnectedCallback() {
@@ -336,6 +355,7 @@ if (EMITIR_PEDIDO_V2) {
 
     const pagado = this.#monedasUsadas(lineas).map((m) => importe(this.#totalEnMoneda(m, lineas), m)).join(' · ');
     this.#avisar(`Pedido ${pedidoBaseId} confirmado (${pagado})`);
+    this.#notificarCarrito();
   }
 
   #detalleV2(base, lineas, moneda) {
@@ -369,9 +389,11 @@ if (EMITIR_PEDIDO_V2) {
     if (l.cantidad < 1) {
       this.#lineas = this.#lineas.filter((x) => x !== l);
       this.#avisar(`Quitado: ${l.nombre}`);
+      this.#notificarCarrito();
       return;
     }
     this.#avisar('');
+    this.#notificarCarrito();
   }
 
   #vaciar() {
@@ -380,6 +402,7 @@ if (EMITIR_PEDIDO_V2) {
     this.#lineas = [];
     this.#enPago = false;
     this.#avisar('Carrito vaciado.');
+    this.#notificarCarrito();
   }
 
   #recuperar() {
@@ -387,6 +410,7 @@ if (EMITIR_PEDIDO_V2) {
     this.#lineas = this.#deshacer;
     this.#deshacer = null;
     this.#avisar('Carrito recuperado.');
+    this.#notificarCarrito();
   }
 
   #avisar(texto, tipo = 'ok') {
@@ -561,4 +585,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.11' };
+export default { nombre: 'compra', version: '0.4.12' };
