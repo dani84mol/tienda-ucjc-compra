@@ -34,7 +34,7 @@ describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
   const pagar = () => $('[data-a="pagar"]');
-  // Desde la v0.4.14 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
+  // Desde la v0.4.15 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
   const confirmar = () => {
     if (pagar() && !pagar().disabled) pagar().click();
     return $('[data-a="ok"]');
@@ -51,7 +51,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.14' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.4.15' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -660,20 +660,35 @@ describe('ucjc-compra · Compra C', () => {
 
   // ---------- preferencias-cambiadas@1 ----------
 
-  it('traduce la interfaz al inglés y aplica data-densidad con preferencias-cambiadas@1', () => {
+  it('traduce la interfaz completa al inglés y aplica data-densidad con preferencias-cambiadas@1', () => {
+    entrar();
+    moneda('GBP');
+    emitir(ADD, { productoId: 'p-107', nombre: 'Taza de graduación', precio: 9.95, cantidad: 1 });
+    confirmar().click();
+    moneda('EUR');
+    emitir(ADD, { productoId: 'p-107', nombre: 'Taza de graduación', precio: 9.95, cantidad: 1 });
+
     emitir(PREF, { idioma: 'en', densidad: 'compacta', momento: new Date().toISOString() });
     expect(el.lang).toBe('en');
     expect(el.dataset.densidad).toBe('compacta');
     expect($('h2').textContent).toBe('Cart');
-    expect($('.chip').textContent).toBe('Guest');
+    expect($('.chip').textContent).toBe('Session: demo@alumno.ucjc.edu');
+    expect($('tbody td').textContent).toContain('Graduation mug');
+    expect($('.ud').textContent).toBe('9,95 € / unit');
+    expect($('[data-total-moneda="EUR"]').textContent).toContain('1 item in euros');
+    expect($('[data-total-moneda="EUR"]').textContent).toContain('Total to pay in euros:');
+    expect($('[data-pagado="GBP"]').textContent).toContain('Total paid in pounds');
+    expect($('[data-lista-pedidos]').textContent).toContain('Order confirmed. Waiting for Data to update My orders.');
 
     emitir(PREF, { idioma: 'es', densidad: 'comoda', momento: new Date().toISOString() });
     expect(el.lang).toBe('es');
     expect(el.dataset.densidad).toBe('comoda');
     expect($('h2').textContent).toBe('Carrito');
+    expect($('[data-total-moneda="EUR"]').textContent).toContain('1 artículo en euros');
+    expect($('[data-total-moneda="EUR"]').textContent).toContain('Total a pagar en euros:');
   });
 
-  // ---------- carrito-cambiado@1 (v0.4.14) ----------
+  // ---------- carrito-cambiado@1 (v0.4.15) ----------
 
   it('emite carrito-cambiado@1 al añadir, modificar, vaciar, recuperar y confirmar', () => {
     const eventos = [];

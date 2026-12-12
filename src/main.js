@@ -45,9 +45,12 @@ const hora = (iso, idioma = 'es') =>
 const TEXTOS_EN = {
   'Carrito': 'Cart',
   'Invitado': 'Guest',
+  'Sesión': 'Session',
   'Producto': 'Product',
   'Cantidad': 'Quantity',
   'Precio': 'Price',
+  'Acciones': 'Actions',
+  'ud.': 'unit',
   'Quitar': 'Remove',
   'Vaciar': 'Clear',
   'Deshacer': 'Undo',
@@ -61,6 +64,8 @@ const TEXTOS_EN = {
   'Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.': 'Prices and currency follow the catalog. The same product in another currency or campaign appears on a separate line.',
   'Artículos con descuento de campaña': 'Items with campaign discount',
   'Cada moneda se paga por separado: sus importes no se suman entre sí.': 'Each currency is paid separately: amounts are not added together.',
+  '0 artículos': '0 items',
+  'Total a pagar': 'Total to pay',
   '✅ Pedido confirmado': '✅ Order confirmed',
   'Carrito vaciado.': 'Cart cleared.',
   'Carrito recuperado.': 'Cart restored.',
@@ -69,6 +74,30 @@ const TEXTOS_EN = {
   'Pulsa «Ir a pagar» para revisar el pago antes de confirmar.': 'Click "Proceed to checkout" to review payment before confirming.',
   'Pago iniciado: revisa el pedido y pulsa «Confirmar pedido».': 'Payment started: review your order and click "Confirm order".',
   'Pago iniciado.': 'Payment started.',
+  'activo': 'active',
+  'Los productos que añadas ahora llevan el descuento de la campaña.': 'Products you add now include the campaign discount.',
+  'Progreso de la compra': 'Checkout progress',
+  'Último pedido confirmado': 'Latest confirmed order',
+  'Pedido confirmado. Esperando que Datos actualice Mis pedidos.': 'Order confirmed. Waiting for Data to update My orders.',
+  'No hay pedidos registrados.': 'No orders recorded.',
+  'El pedido recién confirmado ya aparece en Mis pedidos.': 'The newly confirmed order already appears in My orders.',
+};
+
+const NOMBRES_MONEDA_EN = {
+  EUR: 'euros',
+  USD: 'dollars',
+  GBP: 'pounds',
+};
+
+const PRODUCTOS_EN = {
+  'Camiseta Técnica UCJC': 'UCJC performance T-shirt',
+  'Sudadera con capucha': 'Hoodie',
+  'Mochila UCJC': 'UCJC backpack',
+  'Equipación oficial fútbol': 'Official football kit',
+  'Chaqueta cortavientos': 'Windbreaker jacket',
+  'Cuaderno A4': 'A4 notebook',
+  'Taza de graduación': 'Graduation mug',
+  'Llavero metálico': 'Metal keyring',
 };
 
 // Valida preferencias-cambiadas@1
@@ -154,6 +183,19 @@ class UcjcCompra extends HTMLElement {
     return this.#idioma === 'en' ? (TEXTOS_EN[clave] ?? clave) : clave;
   }
 
+  #nombreMoneda(m) {
+    return this.#idioma === 'en' ? (NOMBRES_MONEDA_EN[m] ?? MONEDAS[m].nombre) : MONEDAS[m].nombre;
+  }
+
+  #nombreProducto(nombre) {
+    return this.#idioma === 'en' ? (PRODUCTOS_EN[nombre] ?? nombre) : nombre;
+  }
+
+  #plural(n, singularEs, pluralEs, singularEn, pluralEn) {
+    if (this.#idioma === 'en') return `${n} ${n === 1 ? singularEn : pluralEn}`;
+    return `${n} ${n === 1 ? singularEs : pluralEs}`;
+  }
+
   get #usuarioId() {
     return this.#usuario?.id ?? null;
   }
@@ -201,10 +243,11 @@ class UcjcCompra extends HTMLElement {
       window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
     }
     const tope = total < actual + nueva.cantidad;
-    this.#avisar(
-      tope ? `Máximo ${MAX_POR_LINEA} unidades de «${nueva.nombre}»` : `Añadido: ${nueva.nombre}${nueva.etiqueta ? ` (${nueva.etiqueta})` : ''}`,
-      tope ? 'aviso' : 'ok',
-    );
+    const nombreVis = this.#nombreProducto(nueva.nombre);
+    const msg = tope
+      ? (this.#idioma === 'en' ? `Maximum ${MAX_POR_LINEA} units of "${nombreVis}"` : `Máximo ${MAX_POR_LINEA} unidades de «${nombreVis}»`)
+      : `${this.#idioma === 'en' ? 'Added' : 'Añadido'}: ${nombreVis}${nueva.etiqueta ? ` (${nueva.etiqueta})` : ''}`;
+    this.#avisar(msg, tope ? 'aviso' : 'ok');
     this.#notificarCarrito();
   };
 
@@ -274,7 +317,10 @@ class UcjcCompra extends HTMLElement {
       this.#pintar();
       return;
     }
-    this.#avisar(d.activa ? `${etiqueta} activado: lo que añadas ahora lleva su descuento.` : `${etiqueta} ha terminado.`);
+    const msg = d.activa
+      ? (this.#idioma === 'en' ? `${etiqueta} active: items added now include its discount.` : `${etiqueta} activado: lo que añadas ahora lleva su descuento.`)
+      : (this.#idioma === 'en' ? `${etiqueta} has ended.` : `${etiqueta} ha terminado.`);
+    this.#avisar(msg);
   };
 
   // ---------- Escucha: moneda-cambiada@1 ----------
@@ -450,7 +496,10 @@ class UcjcCompra extends HTMLElement {
     }
 
     const pagado = this.#monedasUsadas(lineas).map((m) => importe(this.#totalEnMoneda(m, lineas), m)).join(' · ');
-    this.#avisar(`Pedido ${pedidoBaseId} confirmado (${pagado})`);
+    const msgOk = this.#idioma === 'en'
+      ? `Order ${pedidoBaseId} confirmed (${pagado})`
+      : `Pedido ${pedidoBaseId} confirmado (${pagado})`;
+    this.#avisar(msgOk);
     this.#notificarCarrito();
   }
 
@@ -476,8 +525,12 @@ class UcjcCompra extends HTMLElement {
   #cambiar(clave, delta) {
     const l = this.#lineas.find((x) => claveLinea(x) === clave);
     if (!l) return;
+    const nombreVis = this.#nombreProducto(l.nombre);
     if (delta > 0 && l.cantidad >= MAX_POR_LINEA) {
-      this.#avisar(`Máximo ${MAX_POR_LINEA} unidades de «${l.nombre}»`, 'aviso');
+      this.#avisar(
+        this.#idioma === 'en' ? `Maximum ${MAX_POR_LINEA} units of "${nombreVis}"` : `Máximo ${MAX_POR_LINEA} unidades de «${nombreVis}»`,
+        'aviso',
+      );
       return;
     }
     l.cantidad += delta;
@@ -487,7 +540,7 @@ class UcjcCompra extends HTMLElement {
     }
     if (l.cantidad < 1) {
       this.#lineas = this.#lineas.filter((x) => x !== l);
-      this.#avisar(`Quitado: ${l.nombre}`);
+      this.#avisar(`${this.#idioma === 'en' ? 'Removed' : 'Quitado'}: ${nombreVis}`);
       this.#notificarCarrito();
       return;
     }
@@ -563,21 +616,25 @@ class UcjcCompra extends HTMLElement {
     const filas = hay
       ? this.#lineas
           .map((l) => {
-            const n = esc(l.nombre);
+            const n = esc(this.#nombreProducto(l.nombre));
             const k = esc(claveLinea(l));
             const unidad = enMoneda(l.precio, l.moneda);
+            const ariaMenos = this.#idioma === 'en' ? `Remove one unit of ${n}` : `Quitar una unidad de ${n}`;
+            const ariaCant = this.#idioma === 'en' ? `Quantity of ${n}` : `Cantidad de ${n}`;
+            const ariaMas = this.#idioma === 'en' ? `Add one unit of ${n}` : `Añadir una unidad de ${n}`;
+            const ariaQuitar = this.#idioma === 'en' ? `Remove ${n} from cart` : `Quitar ${n} del carrito`;
             return `<tr data-linea="${k}">
               <td>${n}
-                <span class="ud">${importe(unidad, l.moneda)} / ud.</span>
+                <span class="ud">${importe(unidad, l.moneda)} / ${this.#t('ud.')}</span>
                 ${this.#etiquetas(l)}
               </td>
               <td class="r"><span class="cant">
-                <button type="button" data-menos="${k}" aria-label="Quitar una unidad de ${n}">−</button>
-                <output aria-label="Cantidad de ${n}">${l.cantidad}</output>
-                <button type="button" data-mas="${k}" aria-label="Añadir una unidad de ${n}" ${l.cantidad >= MAX_POR_LINEA ? 'disabled' : ''}>+</button>
+                <button type="button" data-menos="${k}" aria-label="${ariaMenos}">−</button>
+                <output aria-label="${ariaCant}">${l.cantidad}</output>
+                <button type="button" data-mas="${k}" aria-label="${ariaMas}" ${l.cantidad >= MAX_POR_LINEA ? 'disabled' : ''}>+</button>
               </span></td>
               <td class="r subtotal">${importe(unidad * l.cantidad, l.moneda)}</td>
-              <td class="r acciones"><button type="button" class="quitar" data-quitar="${k}" aria-label="Quitar ${n} del carrito">${this.#t('Quitar')}</button></td>
+              <td class="r acciones"><button type="button" class="quitar" data-quitar="${k}" aria-label="${ariaQuitar}">${this.#t('Quitar')}</button></td>
             </tr>`;
           })
           .join('')
@@ -588,11 +645,19 @@ class UcjcCompra extends HTMLElement {
       ? monedas
           .map((m) => {
             const n = this.#lineas.filter((l) => l.moneda === m).reduce((s, l) => s + l.cantidad, 0);
-            return `<p class="total final" data-total-moneda="${m}"><small>${n} artículo${n === 1 ? '' : 's'} en ${MONEDAS[m].nombre}</small><b>Total a pagar en ${MONEDAS[m].nombre}: <span data-total>${importe(this.#totalEnMoneda(m), m)}</span></b></p>`;
+            const nombreM = this.#nombreMoneda(m);
+            const artTexto = this.#plural(n, 'artículo', 'artículos', 'item', 'items');
+            const prefijo = this.#idioma === 'en'
+              ? `${artTexto} in ${nombreM}`
+              : `${artTexto} en ${nombreM}`;
+            const etiquetaTotal = this.#idioma === 'en'
+              ? `Total to pay in ${nombreM}:`
+              : `Total a pagar en ${nombreM}:`;
+            return `<p class="total final" data-total-moneda="${m}"><small>${prefijo}</small><b>${etiquetaTotal} <span data-total>${importe(this.#totalEnMoneda(m), m)}</span></b></p>`;
           })
           .join('') +
         (monedas.length > 1 ? `<p class="sub" data-separado>${this.#t('Cada moneda se paga por separado: sus importes no se suman entre sí.')}</p>` : '')
-      : `<p class="total final"><small>0 artículos</small><b>Total a pagar: <span data-total>${importe(0)}</span></b></p>`;
+      : `<p class="total final"><small>${this.#t('0 artículos')}</small><b>${this.#t('Total a pagar')}: <span data-total>${importe(0)}</span></b></p>`;
     const enCampana = this.#lineas.filter((l) => l.campana).reduce((s, l) => s + l.cantidad, 0);
     const p = this.#ultimoPedido;
     const pendienteActual = Boolean(
@@ -605,47 +670,62 @@ class UcjcCompra extends HTMLElement {
     let estadoLista = '';
 
     if (lista && lista.usuarioId === this.#usuarioId) {
-      const cantidad = `${lista.totalPedidos} ${
-        lista.totalPedidos === 1 ? 'pedido' : 'pedidos'
-      }`;
+      const cantidad = this.#plural(lista.totalPedidos, 'pedido', 'pedidos', 'order', 'orders');
 
       const ultimo = lista.ultimoPedidoId
-        ? `Último pedido registrado: ${esc(lista.ultimoPedidoId)}.`
-        : 'No hay pedidos registrados.';
+        ? (this.#idioma === 'en'
+          ? `Latest recorded order: ${esc(lista.ultimoPedidoId)}.`
+          : `Último pedido registrado: ${esc(lista.ultimoPedidoId)}.`)
+        : this.#t('No hay pedidos registrados.');
 
       const detalle = pendienteActual
         ? this.#pedidoSincronizado
-          ? 'El pedido recién confirmado ya aparece en Mis pedidos.'
-          : `El pedido recién confirmado todavía no aparece en Mis pedidos. ${ultimo}`
+          ? this.#t('El pedido recién confirmado ya aparece en Mis pedidos.')
+          : (this.#idioma === 'en'
+            ? `The newly confirmed order does not appear in My orders yet. ${ultimo}`
+            : `El pedido recién confirmado todavía no aparece en Mis pedidos. ${ultimo}`)
         : ultimo;
 
-      estadoLista = `Datos ha actualizado Mis pedidos: ${cantidad}. ${detalle}`;
+      estadoLista = this.#idioma === 'en'
+        ? `Data updated My orders: ${cantidad}. ${detalle}`
+        : `Datos ha actualizado Mis pedidos: ${cantidad}. ${detalle}`;
     } else if (pendienteActual) {
-      estadoLista = 'Pedido confirmado. Esperando que Datos actualice Mis pedidos.';
+      estadoLista = this.#t('Pedido confirmado. Esperando que Datos actualice Mis pedidos.');
     }
 
     const resumen = p
-      ? `<section class="resumen" aria-label="Último pedido confirmado">
+      ? `<section class="resumen" aria-label="${this.#t('Último pedido confirmado')}">
           <h3>${this.#t('✅ Pedido confirmado')}</h3>
           <p><b>${esc(p.pedidoId)}</b> · ${hora(p.creadoEn, this.#idioma)} · ${esc(u?.email || p.usuarioId)}</p>
           <ul>${p.detalle
-            .map((l) => `<li>${l.cantidad} × ${esc(l.nombre)}${l.campana ? ` <b>(${esc(l.etiqueta || l.campana)})</b>` : ''} — ${importe(enMoneda(l.precio, l.moneda) * l.cantidad, l.moneda)}</li>`)
+            .map((l) => `<li>${l.cantidad} × ${esc(this.#nombreProducto(l.nombre))}${l.campana ? ` <b>(${esc(l.etiqueta || l.campana)})</b>` : ''} — ${importe(enMoneda(l.precio, l.moneda) * l.cantidad, l.moneda)}</li>`)
             .join('')}</ul>
           ${this.#monedasUsadas(p.detalle)
-            .map((m) => `<p class="total final" data-pagado="${m}"><span>Total pagado en ${MONEDAS[m].nombre}</span><b>${importe(this.#totalEnMoneda(m, p.detalle), m)}</b></p>`)
+            .map((m) => {
+              const etiquetaPagado = this.#idioma === 'en'
+                ? `Total paid in ${this.#nombreMoneda(m)}`
+                : `Total pagado en ${this.#nombreMoneda(m)}`;
+              return `<p class="total final" data-pagado="${m}"><span>${etiquetaPagado}</span><b>${importe(this.#totalEnMoneda(m, p.detalle), m)}</b></p>`;
+            })
             .join('')}
         </section>`
+      : '';
+
+    const textoPago = pago
+      ? (this.#idioma === 'en'
+        ? `💳 Payment in progress: ${this.#plural(pago.totalLineas, 'artículo', 'artículos', 'item', 'items')} · ${importe(aCent(pago.totalImporte), pago.moneda)}`
+        : `💳 Pago en curso: ${this.#plural(pago.totalLineas, 'artículo', 'artículos', 'item', 'items')} · ${importe(aCent(pago.totalImporte), pago.moneda)}`)
       : '';
 
     r.innerHTML = `
       <style>${ESTILOS}</style>
       <header>
-        <h1>UCJC Compra${unidades ? ` <span class="contador" aria-label="${unidades} artículos en el carrito">${unidades}</span>` : ''}</h1>
-        <span class="chip ${u ? '' : 'sin'}" title="${u ? esc(u.email) : ''}">${u ? `Sesión: ${esc(u.nombre || u.email || u.id)}` : this.#t('Invitado')}</span>
+        <h1>UCJC Compra${unidades ? ` <span class="contador" aria-label="${this.#plural(unidades, 'artículo en el carrito', 'artículos en el carrito', 'item in cart', 'items in cart')}">${unidades}</span>` : ''}</h1>
+        <span class="chip ${u ? '' : 'sin'}" title="${u ? esc(u.email) : ''}">${u ? `${this.#t('Sesión')}: ${esc(u.nombre || u.email || u.id)}` : this.#t('Invitado')}</span>
       </header>
-      ${c ? `<div class="campana" role="status" data-campana-activa="${esc(c.codigo)}">🏷️ ${esc(c.etiqueta)} activo <small>Los productos que añadas ahora llevan el descuento de la campaña.</small></div>` : ''}
+      ${c ? `<div class="campana" role="status" data-campana-activa="${esc(c.codigo)}">🏷️ ${esc(c.etiqueta)} ${this.#t('activo')} <small>${this.#t('Los productos que añadas ahora llevan el descuento de la campaña.')}</small></div>` : ''}
       <main><div class="contenido">
-        <ol class="pasos" aria-label="Progreso de la compra">
+        <ol class="pasos" aria-label="${this.#t('Progreso de la compra')}">
           <li class="${hay ? 'hecho' : ''}">${this.#t('1. Carrito')}</li>
           <li class="${this.#enPago ? 'hecho' : ''}">${this.#t('2. Pago')}</li>
           <li class="${motivo ? '' : 'hecho'}">${this.#t('3. Confirmar')}</li>
@@ -654,14 +734,14 @@ class UcjcCompra extends HTMLElement {
         <p class="sub">${this.#t('Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.')}</p>
         <div class="box">
           <div class="lista"><table>
-            <tr class="cabecera"><th>${this.#t('Producto')}</th><th class="r">${this.#t('Cantidad')}</th><th class="r">${this.#t('Precio')}</th><th><span hidden>Acciones</span></th></tr>
+            <tr class="cabecera"><th>${this.#t('Producto')}</th><th class="r">${this.#t('Cantidad')}</th><th class="r">${this.#t('Precio')}</th><th><span hidden>${this.#t('Acciones')}</span></th></tr>
             ${filas}
           </table></div>
           <div class="totales">
             ${enCampana ? `<p class="total" data-en-campana><small>${this.#t('Artículos con descuento de campaña')}</small><span>${enCampana}</span></p>` : ''}
             ${totales}
           </div>
-          ${pago ? `<p class="pago" role="status" data-pago>💳 Pago en curso: ${pago.totalLineas} artículo${pago.totalLineas === 1 ? '' : 's'} · ${importe(aCent(pago.totalImporte), pago.moneda)}</p>` : ''}
+          ${pago ? `<p class="pago" role="status" data-pago>${textoPago}</p>` : ''}
           <div class="row">
             <button type="button" data-a="vaciar" ${hay ? '' : 'disabled'}>${this.#t('Vaciar')}</button>
             ${this.#enPago
@@ -686,4 +766,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.14' };
+export default { nombre: 'compra', version: '0.4.15' };
