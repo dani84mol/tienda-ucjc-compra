@@ -75,7 +75,7 @@ Cargar el módulo e incluir el Custom Element apuntando a la versión fijada `v0
 
 ---
 
-## Versión 0.4.10
+## Versión 0.4.11
 
 Añade el contrato **`ucjc:compra:checkout-iniciado@1`** (botón «Ir a pagar»). El resto de contratos que ya teníamos sigue igual.
 
@@ -94,7 +94,7 @@ El componente se comunica a través del bus oficial del shell (`window.ucjcCampu
 
 ### Eventos emitidos
 
-- **`ucjc:compra:checkout-iniciado@1`** (desde la 0.4.10)  
+- **`ucjc:compra:checkout-iniciado@1`** (desde la 0.4.11)  
   Se emite al pulsar **Ir a pagar**, nunca con el carrito vacío (el botón está desactivado). Lleva exactamente los 4 campos del contrato: `totalLineas` (unidades), `totalImporte`, `moneda` y `momento`. Si todo el carrito está en una moneda, el importe va en esa moneda; si mezcla monedas, va en euros. Tras pulsarlo, Compra muestra «💳 Pago en curso» y habilita **Confirmar pedido** (con sesión iniciada). Si el carrito cambia durante el pago, se vuelve al paso de carrito. [Contrato firmado](https://github.com/cesar-andress/tienda-ucjc-contratos/blob/main/eventos/ucjc-compra-checkout-iniciado%401.md)
 
       {
@@ -145,4 +145,4 @@ El componente se comunica a través del bus oficial del shell (`window.ucjcCampu
 El despliegue se publica en GitHub Pages manteniendo el historial de versiones:
 
 - **Web (demo):** https://dani84mol.github.io/tienda-ucjc-compra/
-- **Módulo versionado (por tag):** `https://dani84mol.github.io/tienda-ucjc-compra/v0.4.10/remote.js`
+- **Módulo versionado (por tag):** `https://dani84mol.github.io/tienda-ucjc-compra/v0.4.11/remote.js`

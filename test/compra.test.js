@@ -14,6 +14,7 @@ const CAMP = 'ucjc:descubrimiento:campana-cambiada@1';
 const MON = 'ucjc:descubrimiento:moneda-cambiada@1';
 const PED2 = 'ucjc:compra:pedido-confirmado@2';
 const CHK = 'ucjc:compra:checkout-iniciado@1';
+const CARR = 'ucjc:compra:carrito-cambiado@1';
 const bf = (activa) => emitir(CAMP, { activa, codigo: 'black-friday-2026', etiqueta: 'Black Friday UCJC', momento: new Date().toISOString() });
 const moneda = (m) => emitir(MON, { moneda: m, momento: new Date().toISOString() });
 // Clave de línea: producto | moneda | campaña
@@ -23,7 +24,7 @@ describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
   const pagar = () => $('[data-a="pagar"]');
-  // Desde la v0.4.10 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
+  // Desde la v0.4.11 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
   const confirmar = () => {
     if (pagar() && !pagar().disabled) pagar().click();
     return $('[data-a="ok"]');
@@ -40,7 +41,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.10' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.4.11' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -445,7 +446,7 @@ describe('ucjc-compra · Compra C', () => {
     emitir(ADD, camiseta);
     otro.shadowRoot.querySelector('[data-a="pagar"]').click();
     otro.shadowRoot.querySelector('[data-a="ok"]').click();
-    expect(emitidos).toEqual([CHK, PED2]);
+    expect(emitidos).toEqual([CARR, CARR, CARR, CHK, PED2, CARR]);
     otro.remove();
     expect(quitados.sort()).toEqual([ADD, CAMP, SES, MON].sort());
   });
@@ -516,7 +517,8 @@ describe('ucjc-compra · Compra C', () => {
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
     expect(lineas()).toEqual([L('p-1'), L('p-2')]);
   });
-  // ---------- checkout-iniciado@1 (v0.4.10) ----------
+
+  // ---------- checkout-iniciado@1 (v0.4.11) ----------
 
   it('«Ir a pagar» manda checkout-iniciado@1 con los 4 campos de la ficha', () => {
     const spy = vi.fn();
@@ -622,5 +624,35 @@ describe('ucjc-compra · Compra C', () => {
     expect($('[data-pago]')).toBeNull();
     window.removeEventListener(CHK, a);
     window.removeEventListener(PED2, b);
+  });
+
+  // ---------- carrito-cambiado@1 (v0.4.11) ----------
+
+  it('emite carrito-cambiado@1 al añadir, modificar, vaciar, recuperar y confirmar', () => {
+    const eventos = [];
+    const guardar = (e) => eventos.push(e.detail);
+    window.addEventListener(CARR, guardar);
+
+    emitir(ADD, { ...camiseta, cantidad: 2 });
+    expect(eventos.at(-1)).toMatchObject({
+      lineas: [{ productoId: 'p-1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 }],
+      totalLineas: 2,
+    });
+    expect(new Date(eventos.at(-1).momento).toISOString()).toBe(eventos.at(-1).momento);
+
+    $(`[data-mas="${L('p-1')}"]`).click();
+    expect(eventos.at(-1).totalLineas).toBe(3);
+
+    $('[data-a="vaciar"]').click();
+    expect(eventos.at(-1)).toMatchObject({ lineas: [], totalLineas: 0 });
+
+    $('[data-a="deshacer"]').click();
+    expect(eventos.at(-1).totalLineas).toBe(3);
+
+    entrar();
+    confirmar().click();
+    expect(eventos.at(-1)).toMatchObject({ lineas: [], totalLineas: 0 });
+
+    window.removeEventListener(CARR, guardar);
   });
 });
