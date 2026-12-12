@@ -20,6 +20,7 @@ export { MONEDAS };
 
 const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
+const EVT_PREF = 'ucjc:identidad:preferencias-cambiadas@1';
 const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
 const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
@@ -29,6 +30,7 @@ const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 const EVT_CARRITO = 'ucjc:compra:carrito-cambiado@1';
 const EVT_LISTA_PEDIDOS = 'ucjc:datos:lista-pedidos-cambiada@1';
 const EVT_SEGUIR_COMPRANDO = 'ucjc:interno:seguir-comprando';
+const EVT_VOLVER_CARRITO = 'ucjc:interno:volver-al-carrito';
 const EVT_SIN_DESCUENTO = 'ucjc:interno:producto-sin-descuento';
 
 // pedido-confirmado@2 está firmado: se emite el @2 (con moneda y campaña) en lugar del @1.
@@ -37,7 +39,49 @@ export const EMITIR_PEDIDO_V2 = true;
 const esc = (t) =>
   String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-const hora = (iso) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+const hora = (iso, idioma = 'es') =>
+  new Date(iso).toLocaleTimeString(idioma === 'en' ? 'en-GB' : 'es-ES', { hour: '2-digit', minute: '2-digit' });
+
+const TEXTOS_EN = {
+  'Carrito': 'Cart',
+  'Invitado': 'Guest',
+  'Producto': 'Product',
+  'Cantidad': 'Quantity',
+  'Precio': 'Price',
+  'Quitar': 'Remove',
+  'Vaciar': 'Clear',
+  'Deshacer': 'Undo',
+  'Ir a pagar': 'Proceed to checkout',
+  'Volver al carrito': 'Back to cart',
+  'Confirmar pedido': 'Confirm order',
+  '1. Carrito': '1. Cart',
+  '2. Pago': '2. Payment',
+  '3. Confirmar': '3. Confirm',
+  'Tu carrito está vacío. Añade productos desde el catálogo.': 'Your cart is empty. Add products from the catalog.',
+  'Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.': 'Prices and currency follow the catalog. The same product in another currency or campaign appears on a separate line.',
+  'Artículos con descuento de campaña': 'Items with campaign discount',
+  'Cada moneda se paga por separado: sus importes no se suman entre sí.': 'Each currency is paid separately: amounts are not added together.',
+  '✅ Pedido confirmado': '✅ Order confirmed',
+  'Carrito vaciado.': 'Cart cleared.',
+  'Carrito recuperado.': 'Cart restored.',
+  'El carrito está vacío: añade un producto del catálogo para poder confirmar.': 'Your cart is empty: add a product from the catalog to confirm.',
+  'Inicia sesión en Identidad para confirmar el pedido.': 'Sign in with Identity to confirm your order.',
+  'Pulsa «Ir a pagar» para revisar el pago antes de confirmar.': 'Click "Proceed to checkout" to review payment before confirming.',
+  'Pago iniciado: revisa el pedido y pulsa «Confirmar pedido».': 'Payment started: review your order and click "Confirm order".',
+  'Pago iniciado.': 'Payment started.',
+};
+
+// Valida preferencias-cambiadas@1
+function preferenciasValidas(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  if (typeof d.idioma !== 'string' || !/^[a-z]{2}(?:-[A-Z]{2})?$/.test(d.idioma.trim())) return null;
+  if (d.densidad !== 'comoda' && d.densidad !== 'compacta') return null;
+  if (typeof d.momento !== 'string' || !Number.isFinite(Date.parse(d.momento))) return null;
+  return {
+    idioma: d.idioma.trim().toLowerCase().startsWith('en') ? 'en' : 'es',
+    densidad: d.densidad,
+  };
+}
 
 // Valida lista-pedidos-cambiada@1: exactamente sus cuatro campos obligatorios.
 function listaPedidosValida(d) {
@@ -94,6 +138,8 @@ class UcjcCompra extends HTMLElement {
   #usuario = null;
   #campana = null;
   #moneda = 'EUR';
+  #idioma = 'es';
+  #densidad = 'comoda';
   #flash = { texto: '', tipo: 'ok' };
   #deshacer = null;
   #ultimoPedido = null;
@@ -103,6 +149,10 @@ class UcjcCompra extends HTMLElement {
   #pedidoSincronizado = false;
   #sinDescuentoId = null;
   #quitar = [];
+
+  #t(clave) {
+    return this.#idioma === 'en' ? (TEXTOS_EN[clave] ?? clave) : clave;
+  }
 
   get #usuarioId() {
     return this.#usuario?.id ?? null;
@@ -146,7 +196,10 @@ class UcjcCompra extends HTMLElement {
     else this.#lineas.push({ ...nueva, cantidad: total });
 
     this.#deshacer = null;
-    this.#enPago = false;
+    if (this.#enPago) {
+      this.#enPago = false;
+      window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
+    }
     const tope = total < actual + nueva.cantidad;
     this.#avisar(
       tope ? `Máximo ${MAX_POR_LINEA} unidades de «${nueva.nombre}»` : `Añadido: ${nueva.nombre}${nueva.etiqueta ? ` (${nueva.etiqueta})` : ''}`,
@@ -170,7 +223,10 @@ class UcjcCompra extends HTMLElement {
       this.#pedidosPendientesSync = null;
       this.#pedidoSincronizado = false;
       this.#deshacer = null;
-      if (!ahora) this.#enPago = false;
+      if (!ahora && this.#enPago) {
+        this.#enPago = false;
+        window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
+      }
 
       if (ahora) {
         const lineasInvitado = antes === null ? this.#lineas : guardado.leer(null);
@@ -187,6 +243,20 @@ class UcjcCompra extends HTMLElement {
       this.#notificarCarrito();
     }
 
+    this.#pintar();
+  };
+
+  // ---------- Escucha: preferencias-cambiadas@1 ----------
+  #onPreferencias = (e) => {
+    const prefs = preferenciasValidas(e.detail);
+    if (!prefs) {
+      console.warn(`[compra] ${EVT_PREF} con datos que no cumplen el contrato; se ignora`, e.detail);
+      return;
+    }
+    this.#idioma = prefs.idioma;
+    this.#densidad = prefs.densidad;
+    this.lang = this.#idioma;
+    this.setAttribute('data-densidad', this.#densidad);
     this.#pintar();
   };
 
@@ -265,12 +335,15 @@ class UcjcCompra extends HTMLElement {
       this.attachShadow({ mode: 'open' });
       this.shadowRoot.addEventListener('click', (e) => this.#clic(e));
     }
+    this.lang = this.#idioma;
+    this.setAttribute('data-densidad', this.#densidad);
     this.#quitar.forEach((q) => q());
     window.addEventListener(EVT_SEGUIR_COMPRANDO, this.#onSeguirComprando);
     window.addEventListener(EVT_SIN_DESCUENTO, this.#onSinDescuento);
     this.#quitar = [
       escuchar(EVT_ADD, this.#onAdd),
       escuchar(EVT_SES, this.#onSes),
+      escuchar(EVT_PREF, this.#onPreferencias),
       escuchar(EVT_CAMPANA, this.#onCampana),
       escuchar(EVT_MONEDA, this.#onMoneda),
       escuchar(EVT_LISTA_PEDIDOS, this.#onListaPedidos),
@@ -304,9 +377,9 @@ class UcjcCompra extends HTMLElement {
   }
 
   #motivo() {
-    if (!this.#lineas.length) return 'El carrito está vacío: añade un producto del catálogo para poder confirmar.';
-    if (!this.#usuarioId) return 'Inicia sesión en Identidad para confirmar el pedido.';
-    if (!this.#enPago) return 'Pulsa «Ir a pagar» para revisar el pago antes de confirmar.';
+    if (!this.#lineas.length) return this.#t('El carrito está vacío: añade un producto del catálogo para poder confirmar.');
+    if (!this.#usuarioId) return this.#t('Inicia sesión en Identidad para confirmar el pedido.');
+    if (!this.#enPago) return this.#t('Pulsa «Ir a pagar» para revisar el pago antes de confirmar.');
     return null;
   }
 
@@ -326,15 +399,16 @@ class UcjcCompra extends HTMLElement {
     emitir(EVT_CHECKOUT, { totalLineas, totalImporte, moneda, momento: new Date().toISOString() });
     this.#enPago = true;
     this.#deshacer = null;
-    this.#avisar(this.#usuarioId ? 'Pago iniciado: revisa el pedido y pulsa «Confirmar pedido».' : 'Pago iniciado.');
+    this.#avisar(this.#usuarioId ? this.#t('Pago iniciado: revisa el pedido y pulsa «Confirmar pedido».') : this.#t('Pago iniciado.'));
   }
 
   #volverAlCarrito() {
     this.#enPago = false;
+    window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
     this.#avisar('');
   }
 
-  // ---------- Emite: pedido-confirmado@1 (o @2 si pasa a firmado, sustituyendo al @1) ----------
+  // ---------- Emite: pedido-confirmado@2 ----------
   #confirmar() {
     if (this.#motivo()) return;
     const lineas = this.#lineas.map((l) => ({ ...l }));
@@ -407,7 +481,10 @@ class UcjcCompra extends HTMLElement {
       return;
     }
     l.cantidad += delta;
-    this.#enPago = false;
+    if (this.#enPago) {
+      this.#enPago = false;
+      window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
+    }
     if (l.cantidad < 1) {
       this.#lineas = this.#lineas.filter((x) => x !== l);
       this.#avisar(`Quitado: ${l.nombre}`);
@@ -422,8 +499,11 @@ class UcjcCompra extends HTMLElement {
     if (!this.#lineas.length) return;
     this.#deshacer = this.#lineas.map((l) => ({ ...l }));
     this.#lineas = [];
-    this.#enPago = false;
-    this.#avisar('Carrito vaciado.');
+    if (this.#enPago) {
+      this.#enPago = false;
+      window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
+    }
+    this.#avisar(this.#t('Carrito vaciado.'));
     this.#notificarCarrito();
   }
 
@@ -431,7 +511,7 @@ class UcjcCompra extends HTMLElement {
     if (!this.#deshacer) return;
     this.#lineas = this.#deshacer;
     this.#deshacer = null;
-    this.#avisar('Carrito recuperado.');
+    this.#avisar(this.#t('Carrito recuperado.'));
     this.#notificarCarrito();
   }
 
@@ -497,11 +577,11 @@ class UcjcCompra extends HTMLElement {
                 <button type="button" data-mas="${k}" aria-label="Añadir una unidad de ${n}" ${l.cantidad >= MAX_POR_LINEA ? 'disabled' : ''}>+</button>
               </span></td>
               <td class="r subtotal">${importe(unidad * l.cantidad, l.moneda)}</td>
-              <td class="r acciones"><button type="button" class="quitar" data-quitar="${k}" aria-label="Quitar ${n} del carrito">Quitar</button></td>
+              <td class="r acciones"><button type="button" class="quitar" data-quitar="${k}" aria-label="Quitar ${n} del carrito">${this.#t('Quitar')}</button></td>
             </tr>`;
           })
           .join('')
-      : '<tr><td colspan="4" class="vacio">Tu carrito está vacío. Añade productos desde el catálogo.</td></tr>';
+      : `<tr><td colspan="4" class="vacio">${this.#t('Tu carrito está vacío. Añade productos desde el catálogo.')}</td></tr>`;
 
     const monedas = this.#monedasUsadas();
     const totales = hay
@@ -511,7 +591,7 @@ class UcjcCompra extends HTMLElement {
             return `<p class="total final" data-total-moneda="${m}"><small>${n} artículo${n === 1 ? '' : 's'} en ${MONEDAS[m].nombre}</small><b>Total a pagar en ${MONEDAS[m].nombre}: <span data-total>${importe(this.#totalEnMoneda(m), m)}</span></b></p>`;
           })
           .join('') +
-        (monedas.length > 1 ? '<p class="sub" data-separado>Cada moneda se paga por separado: sus importes no se suman entre sí.</p>' : '')
+        (monedas.length > 1 ? `<p class="sub" data-separado>${this.#t('Cada moneda se paga por separado: sus importes no se suman entre sí.')}</p>` : '')
       : `<p class="total final"><small>0 artículos</small><b>Total a pagar: <span data-total>${importe(0)}</span></b></p>`;
     const enCampana = this.#lineas.filter((l) => l.campana).reduce((s, l) => s + l.cantidad, 0);
     const p = this.#ultimoPedido;
@@ -546,8 +626,8 @@ class UcjcCompra extends HTMLElement {
 
     const resumen = p
       ? `<section class="resumen" aria-label="Último pedido confirmado">
-          <h3>✅ Pedido confirmado</h3>
-          <p><b>${esc(p.pedidoId)}</b> · ${hora(p.creadoEn)} · ${esc(u?.email || p.usuarioId)}</p>
+          <h3>${this.#t('✅ Pedido confirmado')}</h3>
+          <p><b>${esc(p.pedidoId)}</b> · ${hora(p.creadoEn, this.#idioma)} · ${esc(u?.email || p.usuarioId)}</p>
           <ul>${p.detalle
             .map((l) => `<li>${l.cantidad} × ${esc(l.nombre)}${l.campana ? ` <b>(${esc(l.etiqueta || l.campana)})</b>` : ''} — ${importe(enMoneda(l.precio, l.moneda) * l.cantidad, l.moneda)}</li>`)
             .join('')}</ul>
@@ -561,37 +641,37 @@ class UcjcCompra extends HTMLElement {
       <style>${ESTILOS}</style>
       <header>
         <h1>UCJC Compra${unidades ? ` <span class="contador" aria-label="${unidades} artículos en el carrito">${unidades}</span>` : ''}</h1>
-        <span class="chip ${u ? '' : 'sin'}" title="${u ? esc(u.email) : ''}">${u ? `Sesión: ${esc(u.nombre || u.email || u.id)}` : 'Invitado'}</span>
+        <span class="chip ${u ? '' : 'sin'}" title="${u ? esc(u.email) : ''}">${u ? `Sesión: ${esc(u.nombre || u.email || u.id)}` : this.#t('Invitado')}</span>
       </header>
       ${c ? `<div class="campana" role="status" data-campana-activa="${esc(c.codigo)}">🏷️ ${esc(c.etiqueta)} activo <small>Los productos que añadas ahora llevan el descuento de la campaña.</small></div>` : ''}
       <main><div class="contenido">
         <ol class="pasos" aria-label="Progreso de la compra">
-          <li class="${hay ? 'hecho' : ''}">1. Carrito</li>
-          <li class="${this.#enPago ? 'hecho' : ''}">2. Pago</li>
-          <li class="${motivo ? '' : 'hecho'}">3. Confirmar</li>
+          <li class="${hay ? 'hecho' : ''}">${this.#t('1. Carrito')}</li>
+          <li class="${this.#enPago ? 'hecho' : ''}">${this.#t('2. Pago')}</li>
+          <li class="${motivo ? '' : 'hecho'}">${this.#t('3. Confirmar')}</li>
         </ol>
-        <h2>Carrito</h2>
-        <p class="sub">Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.</p>
+        <h2>${this.#t('Carrito')}</h2>
+        <p class="sub">${this.#t('Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.')}</p>
         <div class="box">
           <div class="lista"><table>
-            <tr class="cabecera"><th>Producto</th><th class="r">Cantidad</th><th class="r">Precio</th><th><span hidden>Acciones</span></th></tr>
+            <tr class="cabecera"><th>${this.#t('Producto')}</th><th class="r">${this.#t('Cantidad')}</th><th class="r">${this.#t('Precio')}</th><th><span hidden>Acciones</span></th></tr>
             ${filas}
           </table></div>
           <div class="totales">
-            ${enCampana ? `<p class="total" data-en-campana><small>Artículos con descuento de campaña</small><span>${enCampana}</span></p>` : ''}
+            ${enCampana ? `<p class="total" data-en-campana><small>${this.#t('Artículos con descuento de campaña')}</small><span>${enCampana}</span></p>` : ''}
             ${totales}
           </div>
           ${pago ? `<p class="pago" role="status" data-pago>💳 Pago en curso: ${pago.totalLineas} artículo${pago.totalLineas === 1 ? '' : 's'} · ${importe(aCent(pago.totalImporte), pago.moneda)}</p>` : ''}
           <div class="row">
-            <button type="button" data-a="vaciar" ${hay ? '' : 'disabled'}>Vaciar</button>
+            <button type="button" data-a="vaciar" ${hay ? '' : 'disabled'}>${this.#t('Vaciar')}</button>
             ${this.#enPago
-              ? '<button type="button" data-a="volver">Volver al carrito</button>'
-              : `<button type="button" data-a="pagar" class="main" ${hay ? '' : 'disabled aria-describedby="motivo"'}>Ir a pagar</button>`}
-            <button type="button" data-a="ok" class="main" ${motivo ? 'disabled aria-describedby="motivo"' : ''}>Confirmar pedido</button>
+              ? `<button type="button" data-a="volver">${this.#t('Volver al carrito')}</button>`
+              : `<button type="button" data-a="pagar" class="main" ${hay ? '' : 'disabled aria-describedby="motivo"'}>${this.#t('Ir a pagar')}</button>`}
+            <button type="button" data-a="ok" class="main" ${motivo ? 'disabled aria-describedby="motivo"' : ''}>${this.#t('Confirmar pedido')}</button>
           </div>
           ${motivo ? `<p id="motivo" class="motivo">${motivo}</p>` : ''}
           <p class="ok ${this.#flash.tipo === 'aviso' ? 'aviso' : ''}" role="status">${esc(this.#flash.texto)}${
-            this.#deshacer ? ` <button type="button" class="enlace" data-a="deshacer">Deshacer</button>` : ''
+            this.#deshacer ? ` <button type="button" class="enlace" data-a="deshacer">${this.#t('Deshacer')}</button>` : ''
           }</p>
         </div>
         ${resumen}
@@ -606,4 +686,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.13' };
+export default { nombre: 'compra', version: '0.4.14' };
