@@ -195,6 +195,7 @@ class UcjcCompra extends HTMLElement {
   #pedidosPendientesSync = null;
   #pedidoSincronizado = false;
   #sinDescuentoId = null;
+  #ultimoAddV1 = null; // Registra el último @1 recibido para evitar doble suma si le sigue @2
   #quitar = [];
 
   #t(clave) {
@@ -251,7 +252,7 @@ class UcjcCompra extends HTMLElement {
     });
   }
 
-  #agregarProducto(p, { ignorarSinDescuento = false } = {}) {
+  #agregarProducto(p, { ignorarSinDescuento = false, sustituirAnterior = null } = {}) {
     const sinDescuento = !ignorarSinDescuento && this.#sinDescuentoId === p.productoId;
     if (!ignorarSinDescuento) this.#sinDescuentoId = null;
     const aplicaCampana = this.#campana && !sinDescuento;
@@ -266,8 +267,9 @@ class UcjcCompra extends HTMLElement {
     };
 
     const existente = this.#lineas.find((l) => claveLinea(l) === claveLinea(nueva));
-    const actual = existente ? existente.cantidad : 0;
-    const total = Math.min(MAX_POR_LINEA, actual + nueva.cantidad);
+    const cantidadPrevia = existente ? existente.cantidad : 0;
+    const base = sustituirAnterior != null ? sustituirAnterior : cantidadPrevia;
+    const total = Math.min(MAX_POR_LINEA, base + nueva.cantidad);
     if (existente) {
       existente.cantidad = total;
       existente.nombre = nueva.nombre;
@@ -283,7 +285,7 @@ class UcjcCompra extends HTMLElement {
       this.#enPago = false;
       window.dispatchEvent(new CustomEvent(EVT_VOLVER_CARRITO));
     }
-    const tope = total < actual + nueva.cantidad;
+    const tope = total < base + nueva.cantidad;
     const nombreVis = this.#nombreProducto(nueva.nombre);
     const msg = tope
       ? (this.#idioma === 'en' ? `Maximum ${MAX_POR_LINEA} units of "${nombreVis}"` : `Máximo ${MAX_POR_LINEA} unidades de «${nombreVis}»`)
@@ -299,6 +301,12 @@ class UcjcCompra extends HTMLElement {
       console.warn(`[compra] ${EVT_ADD} con datos que no cumplen el contrato; se ignora`, e.detail);
       return;
     }
+    const existente = this.#lineas.find((l) => claveLinea(l) === claveLinea(p));
+    this.#ultimoAddV1 = {
+      productoId: p.productoId,
+      cantidadPrevia: existente ? existente.cantidad : 0,
+      marcaTiempo: Date.now(),
+    };
     this.#agregarProducto(p);
   };
 
@@ -308,7 +316,20 @@ class UcjcCompra extends HTMLElement {
       console.warn(`[compra] ${EVT_ADD_V2} con datos que no cumplen el contrato; se ignora`, e.detail);
       return;
     }
-    this.#agregarProducto(p);
+
+    // Si Descubrimiento acaba de emitir @1 y @2 seguidos para el mismo producto,
+    // consolidamos sobre la cantidad previa al @1 para no añadir dos veces.
+    let sustituirAnterior = null;
+    if (
+      this.#ultimoAddV1 &&
+      this.#ultimoAddV1.productoId === p.productoId &&
+      Date.now() - this.#ultimoAddV1.marcaTiempo < 100
+    ) {
+      sustituirAnterior = this.#ultimoAddV1.cantidadPrevia;
+    }
+    this.#ultimoAddV1 = null;
+
+    this.#agregarProducto(p, { sustituirAnterior });
   };
 
   // ---------- Escucha: seleccion-cambiada@1 ----------
