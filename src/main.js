@@ -19,6 +19,7 @@ import {
 export { MONEDAS };
 
 const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
+const EVT_SELECCION = 'ucjc:descubrimiento:seleccion-cambiada@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
 const EVT_PREF = 'ucjc:identidad:preferencias-cambiadas@1';
 const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
@@ -81,6 +82,9 @@ const TEXTOS_EN = {
   'Pedido confirmado. Esperando que Datos actualice Mis pedidos.': 'Order confirmed. Waiting for Data to update My orders.',
   'No hay pedidos registrados.': 'No orders recorded.',
   'El pedido recién confirmado ya aparece en Mis pedidos.': 'The newly confirmed order already appears in My orders.',
+  'Producto visto en catálogo': 'Viewed in catalog',
+  'Añadir al carrito': 'Add to cart',
+  'Ya en el carrito': 'Already in cart',
 };
 
 const NOMBRES_MONEDA_EN = {
@@ -109,6 +113,28 @@ function preferenciasValidas(d) {
   return {
     idioma: d.idioma.trim().toLowerCase().startsWith('en') ? 'en' : 'es',
     densidad: d.densidad,
+  };
+}
+
+// Valida seleccion-cambiada@1: producto abierto o { productoId: null, nombre: null, precio: null, momento }
+function seleccionValida(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { ok: false };
+  if (typeof d.momento !== 'string' || !Number.isFinite(Date.parse(d.momento))) return { ok: false };
+
+  if (d.productoId === null && d.nombre === null && d.precio === null) {
+    return { ok: true, seleccion: null };
+  }
+
+  const productoId = typeof d.productoId === 'string' ? d.productoId.trim() : '';
+  const nombre = typeof d.nombre === 'string' ? d.nombre.trim() : '';
+  const precio = Number(d.precio);
+  if (!productoId || !nombre || !Number.isFinite(precio) || precio < 0) {
+    return { ok: false };
+  }
+
+  return {
+    ok: true,
+    seleccion: { productoId, nombre, precio },
   };
 }
 
@@ -169,6 +195,7 @@ class UcjcCompra extends HTMLElement {
   #moneda = 'EUR';
   #idioma = 'es';
   #densidad = 'comoda';
+  #seleccion = null;
   #flash = { texto: '', tipo: 'ok' };
   #deshacer = null;
   #ultimoPedido = null;
@@ -214,15 +241,9 @@ class UcjcCompra extends HTMLElement {
     });
   }
 
-  // ---------- Escucha: anadir-al-carrito@1 ----------
-  #onAdd = (e) => {
-    const p = productoValido(e.detail);
-    if (!p) {
-      console.warn(`[compra] ${EVT_ADD} con datos que no cumplen el contrato; se ignora`, e.detail);
-      return;
-    }
-    const sinDescuento = this.#sinDescuentoId === p.productoId;
-    this.#sinDescuentoId = null;
+  #agregarProducto(p, { ignorarSinDescuento = false } = {}) {
+    const sinDescuento = !ignorarSinDescuento && this.#sinDescuentoId === p.productoId;
+    if (!ignorarSinDescuento) this.#sinDescuentoId = null;
     const aplicaCampana = this.#campana && !sinDescuento;
 
     const nueva = {
@@ -249,6 +270,27 @@ class UcjcCompra extends HTMLElement {
       : `${this.#idioma === 'en' ? 'Added' : 'Añadido'}: ${nombreVis}${nueva.etiqueta ? ` (${nueva.etiqueta})` : ''}`;
     this.#avisar(msg, tope ? 'aviso' : 'ok');
     this.#notificarCarrito();
+  }
+
+  // ---------- Escucha: anadir-al-carrito@1 ----------
+  #onAdd = (e) => {
+    const p = productoValido(e.detail);
+    if (!p) {
+      console.warn(`[compra] ${EVT_ADD} con datos que no cumplen el contrato; se ignora`, e.detail);
+      return;
+    }
+    this.#agregarProducto(p);
+  };
+
+  // ---------- Escucha: seleccion-cambiada@1 ----------
+  #onSeleccion = (e) => {
+    const res = seleccionValida(e.detail);
+    if (!res.ok) {
+      console.warn(`[compra] ${EVT_SELECCION} con datos que no cumplen el contrato; se ignora`, e.detail);
+      return;
+    }
+    this.#seleccion = res.seleccion;
+    this.#pintar();
   };
 
   // ---------- Escucha: sesion-cambiada@1 ----------
@@ -388,6 +430,7 @@ class UcjcCompra extends HTMLElement {
     window.addEventListener(EVT_SIN_DESCUENTO, this.#onSinDescuento);
     this.#quitar = [
       escuchar(EVT_ADD, this.#onAdd),
+      escuchar(EVT_SELECCION, this.#onSeleccion),
       escuchar(EVT_SES, this.#onSes),
       escuchar(EVT_PREF, this.#onPreferencias),
       escuchar(EVT_CAMPANA, this.#onCampana),
@@ -568,6 +611,19 @@ class UcjcCompra extends HTMLElement {
     this.#notificarCarrito();
   }
 
+  #anadirSeleccionado() {
+    if (!this.#seleccion || this.#enPago) return;
+    this.#agregarProducto(
+      {
+        productoId: this.#seleccion.productoId,
+        nombre: this.#seleccion.nombre,
+        precio: this.#seleccion.precio,
+        cantidad: 1,
+      },
+      { ignorarSinDescuento: true },
+    );
+  }
+
   #avisar(texto, tipo = 'ok') {
     this.#flash = { texto, tipo };
     guardado.escribir(this.#lineas, this.#usuarioId);
@@ -582,6 +638,7 @@ class UcjcCompra extends HTMLElement {
     else if (b.dataset.a === 'volver') this.#volverAlCarrito();
     else if (b.dataset.a === 'vaciar') this.#vaciar();
     else if (b.dataset.a === 'deshacer') this.#recuperar();
+    else if (b.dataset.a === 'anadir-seleccion') this.#anadirSeleccionado();
     else if (b.dataset.mas) this.#cambiar(b.dataset.mas, +1);
     else if (b.dataset.menos) this.#cambiar(b.dataset.menos, -1);
     else if (b.dataset.quitar) this.#cambiar(b.dataset.quitar, -Infinity);
@@ -612,6 +669,31 @@ class UcjcCompra extends HTMLElement {
     const unidades = this.#unidades();
     const u = this.#usuario;
     const c = this.#campana;
+    const sel = this.#seleccion;
+
+    let bloqueSeleccion = '';
+    if (sel) {
+      const nombreSel = esc(this.#nombreProducto(sel.nombre));
+      const precioSel = importe(enMoneda(sel.precio, this.#moneda), this.#moneda);
+      const enCarritoSel = this.#lineas
+        .filter((l) => l.productoId === sel.productoId)
+        .reduce((s, l) => s + l.cantidad, 0);
+      const lineaMismaConfig = this.#lineas.find(
+        (l) => claveLinea(l) === claveLinea({ productoId: sel.productoId, moneda: this.#moneda, campana: c?.codigo ?? null }),
+      );
+      const topeSel = (lineaMismaConfig?.cantidad ?? 0) >= MAX_POR_LINEA;
+      bloqueSeleccion = `<section class="seleccion" role="status" data-seleccion="${esc(sel.productoId)}">
+        <div class="seleccion-info">
+          <small>🔎 ${this.#t('Producto visto en catálogo')}</small>
+          <div class="seleccion-meta">
+            <strong>${nombreSel}</strong>
+            <span>· ${precioSel}</span>
+            ${enCarritoSel > 0 ? `<span class="etiqueta">${this.#t('Ya en el carrito')} (${enCarritoSel})</span>` : ''}
+          </div>
+        </div>
+        <button type="button" data-a="anadir-seleccion" ${this.#enPago || topeSel ? 'disabled' : ''}>${this.#t('Añadir al carrito')}</button>
+      </section>`;
+    }
 
     const filas = hay
       ? this.#lineas
@@ -732,6 +814,7 @@ class UcjcCompra extends HTMLElement {
         </ol>
         <h2>${this.#t('Carrito')}</h2>
         <p class="sub">${this.#t('Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.')}</p>
+        ${bloqueSeleccion}
         <div class="box">
           <div class="lista"><table>
             <tr class="cabecera"><th>${this.#t('Producto')}</th><th class="r">${this.#t('Cantidad')}</th><th class="r">${this.#t('Precio')}</th><th><span hidden>${this.#t('Acciones')}</span></th></tr>
@@ -766,4 +849,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.15' };
+export default { nombre: 'compra', version: '0.4.16' };

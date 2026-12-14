@@ -621,6 +621,6 @@ var I = class extends HTMLElement {
 customElements.get("ucjc-compra") || customElements.define("ucjc-compra", I);
 var L = {
 	nombre: "compra",
-	version: "0.4.15"
+	version: "0.4.16"
 };
 export { T as EMITIR_PEDIDO_V2, t as MONEDAS, L as default };

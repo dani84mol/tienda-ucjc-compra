@@ -43,6 +43,19 @@ export const ESTILOS = `
   }
   .campana small { font-weight: 400; }
 
+  .seleccion {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: var(--ucjc-space, 0.75rem); flex-wrap: wrap;
+    margin: 0 0 var(--ucjc-space, 0.75rem);
+    padding: var(--ucjc-space, 0.75rem) var(--ucjc-space-lg, 1.25rem);
+    background: var(--ucjc-fog, #f3f6f4);
+    border: 1px solid var(--ucjc-brand-bright, #146b7a);
+    border-radius: var(--ucjc-radius, 6px);
+  }
+  .seleccion-info { display: flex; flex-direction: column; gap: 0.15rem; }
+  .seleccion-info small { color: var(--ucjc-muted, #5a6a76); font-size: 0.85rem; }
+  .seleccion-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; font-size: 0.9rem; }
+
   main { max-width: var(--ucjc-max, 72rem); margin: var(--ucjc-space-lg, 1.25rem) auto; padding: 0 var(--ucjc-space, 0.75rem); }
   .contenido { max-width: 44rem; margin: 0 auto; }
 
