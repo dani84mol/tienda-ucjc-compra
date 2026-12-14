@@ -4,6 +4,7 @@ import mod from '../src/main.js';
 const SES = 'ucjc:identidad:sesion-cambiada@1';
 const PREF = 'ucjc:identidad:preferencias-cambiadas@1';
 const ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
+const ADD2 = 'ucjc:descubrimiento:anadir-al-carrito@2';
 const SEL = 'ucjc:descubrimiento:seleccion-cambiada@1';
 const PED = 'ucjc:compra:pedido-confirmado@1';
 
@@ -17,25 +18,16 @@ const MON = 'ucjc:descubrimiento:moneda-cambiada@1';
 const PED2 = 'ucjc:compra:pedido-confirmado@2';
 const CHK = 'ucjc:compra:checkout-iniciado@1';
 const CARR = 'ucjc:compra:carrito-cambiado@1';
+const CARR2 = 'ucjc:compra:carrito-cambiado@2';
 const LISTA = 'ucjc:datos:lista-pedidos-cambiada@1';
+const LISTA2 = 'ucjc:datos:lista-pedidos-cambiada@2';
 const bf = (activa) => emitir(CAMP, { activa, codigo: 'black-friday-2026', etiqueta: 'Black Friday UCJC', momento: new Date().toISOString() });
 const moneda = (m) => emitir(MON, { moneda: m, momento: new Date().toISOString() });
-const listaDatos = (cambios = {}) =>
-  emitir(LISTA, {
-    usuarioId: 'u-demo',
-    totalPedidos: 1,
-    ultimoPedidoId: 'PED-ANTERIOR',
-    momento: new Date().toISOString(),
-    ...cambios,
-  });
-// Clave de línea: producto | moneda | campaña
-const L = (id, m = 'EUR', c = '') => `${id}|${m}|${c}`;
 
 describe('ucjc-compra · Compra C', () => {
   let el;
   const $ = (s) => el.shadowRoot.querySelector(s);
   const pagar = () => $('[data-a="pagar"]');
-  // Desde la v6 se confirma desde el paso de pago: si se puede, pulsa antes «Ir a pagar».
   const confirmar = () => {
     if (pagar() && !pagar().disabled) pagar().click();
     return $('[data-a="ok"]');
@@ -52,7 +44,7 @@ describe('ucjc-compra · Compra C', () => {
   });
 
   it('exporta los metadatos de carga de Compra', () => {
-    expect(mod).toEqual({ nombre: 'compra', version: '0.4.16' });
+    expect(mod).toEqual({ nombre: 'compra', version: '0.5.0' });
     expect(customElements.get('ucjc-compra')).toBeDefined();
   });
 
@@ -103,10 +95,10 @@ describe('ucjc-compra · Compra C', () => {
 
   it('los botones + y − cambian la cantidad y quitan la línea al llegar a 0', () => {
     emitir(ADD, camiseta);
-    $(`[data-mas="${L('p-1')}"]`).click();
+    $('[data-mas="p-1"]').click();
     expect(total()).toBe('39,98 €');
-    $(`[data-menos="${L('p-1')}"]`).click();
-    $(`[data-menos="${L('p-1')}"]`).click();
+    $('[data-menos="p-1"]').click();
+    $('[data-menos="p-1"]').click();
     expect($('.vacio')).not.toBeNull();
   });
 
@@ -121,7 +113,7 @@ describe('ucjc-compra · Compra C', () => {
 
   it('el botón Quitar elimina la línea entera', () => {
     emitir(ADD, { ...camiseta, cantidad: 3 });
-    $(`[data-quitar="${L('p-1')}"]`).click();
+    $('[data-quitar="p-1"]').click();
     expect($('.vacio')).not.toBeNull();
   });
 
@@ -209,8 +201,9 @@ describe('ucjc-compra · Compra C', () => {
     emitir(ADD, { productoId: 'y', nombre: 'Negativo', precio: -5, cantidad: 1 });
     emitir(ADD, { productoId: 'z', nombre: 'Cero', precio: 5, cantidad: 0 });
     emitir(ADD, { nombre: 'Sin id', precio: 5, cantidad: 1 });
+    emitir(ADD2, { productoId: 'w', nombre: 'Sin moneda', precio: 5, cantidad: 1 });
     expect($('.vacio')).not.toBeNull();
-    expect(avisos).toHaveBeenCalledTimes(4);
+    expect(avisos).toHaveBeenCalledTimes(5);
     avisos.mockRestore();
   });
 
@@ -251,7 +244,7 @@ describe('ucjc-compra · Compra C', () => {
     emitir(ADD, { ...camiseta, cantidad: 98 });
     emitir(ADD, { ...camiseta, cantidad: 5 });
     expect($('.cant output').textContent).toBe('99');
-    expect($(`[data-mas="${L('p-1')}"]`).disabled).toBe(true);
+    expect($('[data-mas="p-1"]').disabled).toBe(true);
   });
 
   it('muestra cuántos artículos hay en la cabecera', () => {
@@ -262,9 +255,9 @@ describe('ucjc-compra · Compra C', () => {
 
   it('después de pulsar + el foco sigue en el mismo botón', () => {
     emitir(ADD, camiseta);
-    $(`[data-mas="${L('p-1')}"]`).focus();
-    $(`[data-mas="${L('p-1')}"]`).click();
-    expect(el.shadowRoot.activeElement?.dataset.mas).toBe(L('p-1'));
+    $('[data-mas="p-1"]').focus();
+    $('[data-mas="p-1"]').click();
+    expect(el.shadowRoot.activeElement?.dataset.mas).toBe('p-1');
   });
 
   // ---------- Campaña (campana-cambiada@1, firmado) ----------
@@ -284,30 +277,21 @@ describe('ucjc-compra · Compra C', () => {
     expect($('[data-en-campana]').textContent).toContain('1');
   });
 
-  it('el mismo producto con y sin campaña son líneas distintas', () => {
+  it('el mismo producto se agrega en una sola línea (Opción A) sumando unidades', () => {
     emitir(ADD, camiseta);
     bf(true);
     emitir(ADD, { ...camiseta, precio: 15.99 });
     emitir(ADD, { ...camiseta, precio: 15.99 });
-    expect(lineas()).toEqual([L('p-1'), L('p-1', 'EUR', 'black-friday-2026')]);
-    expect(total()).toBe('51,97 €');
-  });
-
-  it('la campaña se aplica igual a todos los productos que se añaden mientras está activa', () => {
-    bf(true);
-    emitir(ADD, camiseta);
-    emitir(ADD, { productoId: 'p-2', nombre: 'Taza', precio: 6, cantidad: 1 });
-    expect(el.shadowRoot.querySelectorAll('.etiqueta.bf').length).toBe(2);
-    bf(false);
-    emitir(ADD, { productoId: 'p-3', nombre: 'Llavero', precio: 5, cantidad: 1 });
-    expect(el.shadowRoot.querySelectorAll('.etiqueta.bf').length).toBe(2);
+    expect(lineas()).toEqual(['p-1']);
+    expect($('.cant output').textContent).toBe('3');
+    expect(total()).toBe('47,97 €');
   });
 
   it('si Black Friday está activo pero un producto tiene descuento 0 %, no lleva etiqueta de campaña', () => {
     bf(true);
     emitir('ucjc:interno:producto-sin-descuento', { productoId: 'p-sin' });
     emitir(ADD, { productoId: 'p-sin', nombre: 'Producto sin dto', precio: 25, cantidad: 1 });
-    expect(lineas()).toEqual([L('p-sin')]);
+    expect(lineas()).toEqual(['p-sin']);
     expect($('.etiqueta.bf')).toBeNull();
     expect($('[data-en-campana]')).toBeNull();
   });
@@ -321,7 +305,7 @@ describe('ucjc-compra · Compra C', () => {
     avisos.mockRestore();
   });
 
-  // ---------- Moneda (moneda-cambiada@1, la marca el catálogo) ----------
+  // ---------- Norma Opción A · Moneda y escenario camiseta (Mesa 14/12) ----------
 
   it('Compra no tiene selector de moneda propio', () => {
     emitir(ADD, camiseta);
@@ -330,50 +314,70 @@ describe('ucjc-compra · Compra C', () => {
 
   it('por defecto todo va en euros', () => {
     emitir(ADD, camiseta);
-    expect(lineas()).toEqual([L('p-1')]);
+    expect(lineas()).toEqual(['p-1']);
     expect(total()).toBe('19,99 €');
     expect($('.etiqueta')).toBeNull();
   });
 
-  it('si el catálogo pasa a dólares, lo nuevo entra en dólares y en otra línea', () => {
-    emitir(ADD, camiseta);
-    moneda('USD');
-    emitir(ADD, camiseta);
-    expect(lineas()).toEqual([L('p-1'), L('p-1', 'USD')]);
-    expect($('[data-total-moneda="EUR"] [data-total]').textContent).toBe('19,99 €');
-    expect($('[data-total-moneda="USD"] [data-total]').textContent).toBe('22,01 $');
-  });
+  it('escenario camiseta (Opción A): 10 € → USD + add → EUR + add resulta en 1 línea y cantidad 3', () => {
+    const eventosV2 = [];
+    const escucharV2 = (e) => eventosV2.push(e.detail);
+    window.addEventListener(CARR2, escucharV2);
 
-  it('con todo en una moneda, el total va solo en esa moneda', () => {
-    moneda('GBP');
-    emitir(ADD, { ...camiseta, cantidad: 2 });
-    expect(total()).toBe('33,36 £');
-    expect($('[data-total-moneda="GBP"]')).not.toBeNull();
-    expect($('[data-total-moneda="EUR"]')).toBeNull();
-    expect($('.totales').textContent.includes('€')).toBe(false);
-  });
+    // 1. Añadir camiseta a 10 € en EUR
+    emitir(ADD2, { productoId: 'prod-101', nombre: 'Camiseta UCJC', precio: 10, cantidad: 1, moneda: 'EUR' });
+    expect(lineas()).toEqual(['prod-101']);
+    expect($('.cant output').textContent).toBe('1');
+    expect(total()).toBe('10,00 €');
 
-  it('producto, moneda y campaña distintos → cuatro líneas', () => {
-    emitir(ADD, camiseta);
+    // 2. Cambiar catálogo a USD y añadir la misma camiseta en USD (10 * 1.1014 = 11.01 $)
     moneda('USD');
-    emitir(ADD, camiseta);
-    bf(true);
-    emitir(ADD, { ...camiseta, precio: 15.99 });
+    emitir(ADD2, { productoId: 'prod-101', nombre: 'Camiseta UCJC', precio: 11.01, cantidad: 1, moneda: 'USD' });
+    expect(lineas()).toEqual(['prod-101']);
+    expect($('.cant output').textContent).toBe('2');
+    expect($('[data-total-moneda="USD"] [data-total]').textContent).toBe('22,02 $');
+
+    // 3. Volver a EUR y añadir otra vez la misma camiseta a 10 €
     moneda('EUR');
-    emitir(ADD, { ...camiseta, precio: 15.99 });
-    expect(lineas()).toEqual([
-      L('p-1'),
-      L('p-1', 'USD'),
-      L('p-1', 'USD', 'black-friday-2026'),
-      L('p-1', 'EUR', 'black-friday-2026'),
-    ]);
+    emitir(ADD2, { productoId: 'prod-101', nombre: 'Camiseta UCJC', precio: 10, cantidad: 1, moneda: 'EUR' });
+    expect(lineas()).toEqual(['prod-101']);
+    expect($('.cant output').textContent).toBe('3');
+    expect($('[data-total-moneda="EUR"] [data-total]').textContent).toBe('30,00 €');
+
+    expect(eventosV2.at(-1)).toMatchObject({
+      lineas: [{ productoId: 'prod-101', nombre: 'Camiseta UCJC', precio: 10, cantidad: 3 }],
+      totalLineas: 3,
+      moneda: 'EUR',
+    });
+
+    window.removeEventListener(CARR2, escucharV2);
+  });
+
+  it('al cambiar de moneda reexpresa el carrito y vuelve a emitir carrito-cambiado@2', () => {
+    const spy = vi.fn();
+    window.addEventListener(CARR2, spy);
+
+    emitir(ADD, { ...camiseta, cantidad: 2 });
+    spy.mockClear();
+
+    moneda('GBP');
+    expect(total()).toBe('33,36 £');
+    expect($('.ud').textContent).toBe('16,68 £ / ud.');
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0].detail).toMatchObject({
+      moneda: 'GBP',
+      totalLineas: 2,
+      lineas: [{ productoId: 'p-1', nombre: 'Camiseta', precio: 16.68, cantidad: 2 }],
+    });
+
+    window.removeEventListener(CARR2, spy);
   });
 
   it('ignora una moneda que no conocemos', () => {
     const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
     moneda('JPY');
     emitir(ADD, camiseta);
-    expect(lineas()).toEqual([L('p-1')]);
+    expect(lineas()).toEqual(['p-1']);
     avisos.mockRestore();
   });
 
@@ -387,7 +391,7 @@ describe('ucjc-compra · Compra C', () => {
     confirmar().click();
     const d = spy.mock.calls.at(-1)[0].detail;
     expect(Object.keys(d).sort()).toEqual(['campaña', 'creadoEn', 'lineas', 'moneda', 'pedidoId', 'total', 'usuarioId']);
-    expect(d).toMatchObject({ moneda: 'USD', 'campaña': 'black-friday-2026', total: 35.22 }); // 15,99 € → 17,61 $ × 2
+    expect(d).toMatchObject({ moneda: 'USD', 'campaña': 'black-friday-2026', total: 35.22 });
     expect(d.lineas).toEqual([{ productoId: 'p-1', nombre: 'Camiseta', precio: 17.61, cantidad: 2 }]);
     window.removeEventListener(PED2, spy);
   });
@@ -412,22 +416,19 @@ describe('ucjc-compra · Compra C', () => {
     expect($('.resumen').textContent).toContain('15,99 €');
   });
 
-  it('la moneda y la campaña de cada línea se mantienen al recargar', () => {
-    moneda('USD');
-    bf(true);
-    emitir(ADD, camiseta);
+  it('un carrito guardado por una versión antigua se recupera consolidado por productoId', () => {
+    localStorage.setItem(
+      'ucjc-compra:carrito',
+      JSON.stringify([
+        { productoId: 'p-9', nombre: 'Viejo', precio: 3, cantidad: 1, moneda: 'EUR' },
+        { productoId: 'p-9', nombre: 'Viejo', precio: 3, cantidad: 2, moneda: 'USD' },
+      ]),
+    );
     el.remove();
     const otro = document.createElement('ucjc-compra');
     document.body.appendChild(otro);
-    expect(otro.shadowRoot.querySelector('tr[data-linea]').dataset.linea).toBe(L('p-1', 'USD', 'black-friday-2026'));
-  });
-
-  it('un carrito guardado por una versión antigua (sin moneda ni campaña) se recupera en euros', () => {
-    localStorage.setItem('ucjc-compra:carrito', JSON.stringify([{ productoId: 'p-9', nombre: 'Viejo', precio: 3, cantidad: 1 }]));
-    el.remove();
-    const otro = document.createElement('ucjc-compra');
-    document.body.appendChild(otro);
-    expect(otro.shadowRoot.querySelector('tr[data-linea]').dataset.linea).toBe(L('p-9'));
+    expect([...otro.shadowRoot.querySelectorAll('tr[data-linea]')].map((tr) => tr.dataset.linea)).toEqual(['p-9']);
+    expect(otro.shadowRoot.querySelector('.cant output').textContent).toBe('3');
   });
 
   // ---------- presentacion-campus@1 ----------
@@ -466,9 +467,9 @@ describe('ucjc-compra · Compra C', () => {
     emitir(ADD, camiseta);
     otro.shadowRoot.querySelector('[data-a="pagar"]').click();
     otro.shadowRoot.querySelector('[data-a="ok"]').click();
-    expect(emitidos).toEqual([CARR, CARR, CARR, CHK, PED2, CARR]);
+    expect(emitidos).toEqual([CARR, CARR2, CARR, CARR2, CARR, CARR2, CHK, PED2, CARR, CARR2]);
     otro.remove();
-    expect(quitados.sort()).toEqual([ADD, SEL, CAMP, SES, PREF, MON, LISTA].sort());
+    expect(quitados.sort()).toEqual([ADD, ADD2, SEL, CAMP, SES, PREF, MON, LISTA, LISTA2].sort());
   });
 
   it('sin ucjcCampus avisa por consola y sigue funcionando con window', () => {
@@ -482,68 +483,32 @@ describe('ucjc-compra · Compra C', () => {
     avisos.mockRestore();
   });
 
-  // ---------- Monedas distintas no se juntan (v0.4.2) ----------
-
-  it('con varias monedas hay un total a pagar por moneda y no se suman entre sí', () => {
-    emitir(ADD, camiseta);
-    moneda('USD');
-    emitir(ADD, { ...camiseta, cantidad: 2 });
-    moneda('GBP');
-    emitir(ADD, { productoId: 'p-2', nombre: 'Taza', precio: 10, cantidad: 1 });
-    const totales = [...el.shadowRoot.querySelectorAll('[data-total-moneda]')].map((p) => [p.dataset.totalMoneda, p.querySelector('[data-total]').textContent]);
-    expect(totales).toEqual([['EUR', '19,99 €'], ['USD', '44,02 $'], ['GBP', '8,34 £']]);
-    expect($('[data-separado]')).not.toBeNull();
-    expect($('.totales').textContent.includes('63,99')).toBe(false);
-  });
-
-  it('cada línea se muestra solo en su moneda, sin pasarla a euros', () => {
-    moneda('USD');
-    emitir(ADD, camiseta);
-    expect($('.ud').textContent).toBe('22,01 $ / ud.');
-  });
-
-  it('el resumen del pedido da lo pagado en cada moneda por separado', () => {
-    entrar();
-    emitir(ADD, camiseta);
-    moneda('USD');
-    emitir(ADD, camiseta);
-    confirmar().click();
-    expect($('[data-pagado="EUR"]').textContent).toContain('19,99 €');
-    expect($('[data-pagado="USD"]').textContent).toContain('22,01 $');
-    expect($('.ok').textContent).toContain('19,99 € · 22,01 $');
-  });
-
   // ---------- Aislamiento de carrito por usuario ----------
 
   it('aisla el carrito por usuario al iniciar y cerrar sesión y fusiona el de invitado', () => {
-    // 1. Invitado añade 1 camiseta
     emitir(ADD, camiseta);
-    expect(lineas()).toEqual([L('p-1')]);
+    expect(lineas()).toEqual(['p-1']);
 
-    // 2. Inicia sesión Usuario A: hereda la camiseta del invitado y añade una taza
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
     emitir(ADD, { productoId: 'p-2', nombre: 'Taza', precio: 7.5, cantidad: 1 });
-    expect(lineas()).toEqual([L('p-1'), L('p-2')]);
+    expect(lineas()).toEqual(['p-1', 'p-2']);
 
-    // 3. Cierra sesión: en pantalla no queda visible el carrito privado de Usuario A
     salir();
     expect($('.vacio')).not.toBeNull();
 
-    // 4. Inicia sesión Usuario B: tiene su propio carrito vacío
     emitir(SES, { autenticado: true, usuario: { id: 'u-B', email: 'b@ucjc.edu' } });
     expect($('.vacio')).not.toBeNull();
 
-    // 5. Vuelve Usuario A: recupera sus 2 productos intactos
     emitir(SES, { autenticado: true, usuario: { id: 'u-A', email: 'a@ucjc.edu' } });
-    expect(lineas()).toEqual([L('p-1'), L('p-2')]);
+    expect(lineas()).toEqual(['p-1', 'p-2']);
   });
 
-  // ---------- checkout-iniciado@1 (v0.4.10) ----------
+  // ---------- checkout-iniciado@1 ----------
 
   it('«Ir a pagar» manda checkout-iniciado@1 con los 4 campos de la ficha', () => {
     const spy = vi.fn();
     window.addEventListener(CHK, spy);
-    emitir(ADD, { ...camiseta, cantidad: 2 }); // 2 × 19,99
+    emitir(ADD, { ...camiseta, cantidad: 2 });
     pagar().click();
     expect(spy).toHaveBeenCalledTimes(1);
     const d = spy.mock.calls[0][0].detail;
@@ -572,24 +537,13 @@ describe('ucjc-compra · Compra C', () => {
     window.removeEventListener(CHK, spy);
   });
 
-  it('con todo en dólares, el checkout va en USD con su importe en dólares', () => {
+  it('con el catálogo en dólares, el checkout va en USD con su importe en dólares', () => {
     const spy = vi.fn();
     window.addEventListener(CHK, spy);
     moneda('USD');
-    emitir(ADD, { ...camiseta, cantidad: 2 }); // 22,01 $ × 2
+    emitir(ADD, { ...camiseta, cantidad: 2 });
     pagar().click();
     expect(spy.mock.calls[0][0].detail).toMatchObject({ moneda: 'USD', totalImporte: 44.02, totalLineas: 2 });
-    window.removeEventListener(CHK, spy);
-  });
-
-  it('si el carrito mezcla monedas, el checkout va en euros', () => {
-    const spy = vi.fn();
-    window.addEventListener(CHK, spy);
-    emitir(ADD, camiseta);
-    moneda('GBP');
-    emitir(ADD, camiseta);
-    pagar().click();
-    expect(spy.mock.calls[0][0].detail).toMatchObject({ moneda: 'EUR', totalImporte: 39.98, totalLineas: 2 });
     window.removeEventListener(CHK, spy);
   });
 
@@ -689,34 +643,74 @@ describe('ucjc-compra · Compra C', () => {
     expect($('[data-total-moneda="EUR"]').textContent).toContain('Total a pagar en euros:');
   });
 
-  // ---------- carrito-cambiado@1 (v0.4.16) ----------
+  // ---------- carrito-cambiado@1 y carrito-cambiado@2 ----------
 
-  it('emite carrito-cambiado@1 al añadir, modificar, vaciar, recuperar y confirmar', () => {
-    const eventos = [];
-    const guardar = (e) => eventos.push(e.detail);
-    window.addEventListener(CARR, guardar);
+  it('emite carrito-cambiado@1 y @2 al añadir, modificar, vaciar, recuperar y confirmar', () => {
+    const eventosV1 = [];
+    const eventosV2 = [];
+    const guardarV1 = (e) => eventosV1.push(e.detail);
+    const guardarV2 = (e) => eventosV2.push(e.detail);
+    window.addEventListener(CARR, guardarV1);
+    window.addEventListener(CARR2, guardarV2);
 
     emitir(ADD, { ...camiseta, cantidad: 2 });
-    expect(eventos.at(-1)).toMatchObject({
+    expect(eventosV1.at(-1)).toMatchObject({
       lineas: [{ productoId: 'p-1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 }],
       totalLineas: 2,
     });
-    expect(new Date(eventos.at(-1).momento).toISOString()).toBe(eventos.at(-1).momento);
+    expect(eventosV2.at(-1)).toMatchObject({
+      lineas: [{ productoId: 'p-1', nombre: 'Camiseta', precio: 19.99, cantidad: 2 }],
+      totalLineas: 2,
+      moneda: 'EUR',
+    });
+    expect(new Date(eventosV2.at(-1).momento).toISOString()).toBe(eventosV2.at(-1).momento);
 
-    $(`[data-mas="${L('p-1')}"]`).click();
-    expect(eventos.at(-1).totalLineas).toBe(3);
+    $('[data-mas="p-1"]').click();
+    expect(eventosV2.at(-1).totalLineas).toBe(3);
 
     $('[data-a="vaciar"]').click();
-    expect(eventos.at(-1)).toMatchObject({ lineas: [], totalLineas: 0 });
+    expect(eventosV2.at(-1)).toMatchObject({ lineas: [], totalLineas: 0, moneda: 'EUR' });
 
     $('[data-a="deshacer"]').click();
-    expect(eventos.at(-1).totalLineas).toBe(3);
+    expect(eventosV2.at(-1).totalLineas).toBe(3);
 
     entrar();
     confirmar().click();
-    expect(eventos.at(-1)).toMatchObject({ lineas: [], totalLineas: 0 });
+    expect(eventosV2.at(-1)).toMatchObject({ lineas: [], totalLineas: 0, moneda: 'EUR' });
 
-    window.removeEventListener(CARR, guardar);
+    window.removeEventListener(CARR, guardarV1);
+    window.removeEventListener(CARR2, guardarV2);
+  });
+
+  // ---------- lista-pedidos-cambiada@2 ----------
+
+  it('procesa lista-pedidos-cambiada@2 por causa y revision, ignorando ecos viejos', () => {
+    entrar();
+    emitir(ADD, camiseta);
+    confirmar().click();
+    const idConfirmado = $('.resumen b').textContent;
+
+    emitir(LISTA2, {
+      usuarioId: 'u-demo',
+      totalPedidos: 2,
+      ultimoPedidoId: idConfirmado,
+      momento: new Date().toISOString(),
+      causa: 'pedido',
+      revision: 3,
+    });
+    expect($('[data-lista-pedidos]').textContent).toContain('2 pedidos');
+    expect($('[data-lista-pedidos]').textContent).toContain('ya aparece en Mis pedidos');
+
+    // Eco viejo con revision <= 3 debe ignorarse
+    emitir(LISTA2, {
+      usuarioId: 'u-demo',
+      totalPedidos: 1,
+      ultimoPedidoId: 'PED-VIEJO',
+      momento: new Date().toISOString(),
+      causa: 'carga',
+      revision: 2,
+    });
+    expect($('[data-lista-pedidos]').textContent).toContain('2 pedidos');
   });
 
   // ---------- seleccion-cambiada@1 ----------
@@ -736,7 +730,7 @@ describe('ucjc-compra · Compra C', () => {
     expect($('.seleccion').textContent).toContain('19,99 €');
 
     $('[data-a="anadir-seleccion"]').click();
-    expect(lineas()).toEqual([L('prod-101')]);
+    expect(lineas()).toEqual(['prod-101']);
     expect($('.seleccion').textContent).toContain('Ya en el carrito (1)');
 
     emitir(PREF, { idioma: 'en', densidad: 'comoda', momento: new Date().toISOString() });
@@ -753,7 +747,7 @@ describe('ucjc-compra · Compra C', () => {
     expect($('.seleccion')).toBeNull();
   });
 
-  it('con un pago en curso desactiva añadir desde la selección y ignora payloads inválidos de seleccion-cambiada@1', () => {
+  it('con un pago en curso desactiva añadir desde la selección e ignora payloads inválidos de seleccion-cambiada@1', () => {
     const avisos = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     emitir(SEL, { productoId: 'x', nombre: null, precio: 10, momento: new Date().toISOString() });

@@ -1,6 +1,6 @@
 // Compra C · <ucjc-compra>
-// Cumple presentacion-campus@1: colores, tipografía, radios y espacios salen de --ucjc-* (con valor
-// de reserva), sin la marca «important», y todo listener puesto en window se quita en disconnectedCallback.
+// Cumple presentacion-campus@1 y contratos v0.2.17 (Mesa 14/12: carrito mono-moneda Opción A,
+// anadir-al-carrito@2, carrito-cambiado@2, seleccion-cambiada@1 y lista-pedidos-cambiada@2).
 import { ESTILOS } from './estilos.js';
 import {
   MAX_POR_LINEA,
@@ -12,6 +12,7 @@ import {
   nuevoPedidoId,
   claveLinea,
   productoValido,
+  seleccionValida,
   fusionarLineas,
   guardado,
 } from './producto.js';
@@ -19,6 +20,7 @@ import {
 export { MONEDAS };
 
 const EVT_ADD = 'ucjc:descubrimiento:anadir-al-carrito@1';
+const EVT_ADD_V2 = 'ucjc:descubrimiento:anadir-al-carrito@2';
 const EVT_SELECCION = 'ucjc:descubrimiento:seleccion-cambiada@1';
 const EVT_SES = 'ucjc:identidad:sesion-cambiada@1';
 const EVT_PREF = 'ucjc:identidad:preferencias-cambiadas@1';
@@ -26,16 +28,19 @@ const EVT_CAMPANA = 'ucjc:descubrimiento:campana-cambiada@1';
 const EVT_MONEDA = 'ucjc:descubrimiento:moneda-cambiada@1';
 const EVT_PED = 'ucjc:compra:pedido-confirmado@1';
 const EVT_PED_V2 = 'ucjc:compra:pedido-confirmado@2';
-// Firmado el 09/12 (v0.2.16): Compra lo manda al pulsar «Ir a pagar», nunca con el carrito vacío.
 const EVT_CHECKOUT = 'ucjc:compra:checkout-iniciado@1';
 const EVT_CARRITO = 'ucjc:compra:carrito-cambiado@1';
+const EVT_CARRITO_V2 = 'ucjc:compra:carrito-cambiado@2';
 const EVT_LISTA_PEDIDOS = 'ucjc:datos:lista-pedidos-cambiada@1';
+const EVT_LISTA_PEDIDOS_V2 = 'ucjc:datos:lista-pedidos-cambiada@2';
 const EVT_SEGUIR_COMPRANDO = 'ucjc:interno:seguir-comprando';
 const EVT_VOLVER_CARRITO = 'ucjc:interno:volver-al-carrito';
 const EVT_SIN_DESCUENTO = 'ucjc:interno:producto-sin-descuento';
 
 // pedido-confirmado@2 está firmado: se emite el @2 (con moneda y campaña) en lugar del @1.
 export const EMITIR_PEDIDO_V2 = true;
+
+const CAUSAS_LISTA_PEDIDOS = new Set(['carga', 'pedido', 'logout', 'login']);
 
 const esc = (t) =>
   String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -62,9 +67,8 @@ const TEXTOS_EN = {
   '2. Pago': '2. Payment',
   '3. Confirmar': '3. Confirm',
   'Tu carrito está vacío. Añade productos desde el catálogo.': 'Your cart is empty. Add products from the catalog.',
-  'Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.': 'Prices and currency follow the catalog. The same product in another currency or campaign appears on a separate line.',
+  'Precios y moneda según el catálogo. Al cambiar de moneda, todo el carrito se reexpresa automáticamente.': 'Prices and currency follow the catalog. Changing currency automatically converts the entire cart.',
   'Artículos con descuento de campaña': 'Items with campaign discount',
-  'Cada moneda se paga por separado: sus importes no se suman entre sí.': 'Each currency is paid separately: amounts are not added together.',
   '0 artículos': '0 items',
   'Total a pagar': 'Total to pay',
   '✅ Pedido confirmado': '✅ Order confirmed',
@@ -116,34 +120,15 @@ function preferenciasValidas(d) {
   };
 }
 
-// Valida seleccion-cambiada@1: producto abierto o { productoId: null, nombre: null, precio: null, momento }
-function seleccionValida(d) {
-  if (!d || typeof d !== 'object' || Array.isArray(d)) return { ok: false };
-  if (typeof d.momento !== 'string' || !Number.isFinite(Date.parse(d.momento))) return { ok: false };
-
-  if (d.productoId === null && d.nombre === null && d.precio === null) {
-    return { ok: true, seleccion: null };
-  }
-
-  const productoId = typeof d.productoId === 'string' ? d.productoId.trim() : '';
-  const nombre = typeof d.nombre === 'string' ? d.nombre.trim() : '';
-  const precio = Number(d.precio);
-  if (!productoId || !nombre || !Number.isFinite(precio) || precio < 0) {
-    return { ok: false };
-  }
-
-  return {
-    ok: true,
-    seleccion: { productoId, nombre, precio },
-  };
-}
-
-// Valida lista-pedidos-cambiada@1: exactamente sus cuatro campos obligatorios.
-function listaPedidosValida(d) {
+// Valida lista-pedidos-cambiada@1 y lista-pedidos-cambiada@2
+function listaPedidosValida(d, { version2 = false } = {}) {
   if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
 
+  const clavesEsperadas = version2
+    ? 'causa|momento|revision|totalPedidos|ultimoPedidoId|usuarioId'
+    : 'momento|totalPedidos|ultimoPedidoId|usuarioId';
   const claves = Object.keys(d).sort();
-  if (claves.join('|') !== 'momento|totalPedidos|ultimoPedidoId|usuarioId') return false;
+  if (claves.join('|') !== clavesEsperadas) return false;
 
   const usuarioValido =
     d.usuarioId === null ||
@@ -166,6 +151,11 @@ function listaPedidosValida(d) {
 
   if (d.usuarioId === null && (d.totalPedidos !== 0 || d.ultimoPedidoId !== null)) {
     return false;
+  }
+
+  if (version2) {
+    if (!CAUSAS_LISTA_PEDIDOS.has(d.causa)) return false;
+    if (!Number.isInteger(d.revision) || d.revision < 1) return false;
   }
 
   return true;
@@ -201,6 +191,7 @@ class UcjcCompra extends HTMLElement {
   #ultimoPedido = null;
   #enPago = false; // true desde «Ir a pagar» hasta confirmar, volver o cambiar el carrito
   #listaPedidos = null;
+  #revisionesLista = new Map();
   #pedidosPendientesSync = null;
   #pedidoSincronizado = false;
   #sinDescuentoId = null;
@@ -227,8 +218,15 @@ class UcjcCompra extends HTMLElement {
     return this.#usuario?.id ?? null;
   }
 
-  // ---------- Emite: carrito-cambiado@1 ----------
+  #precioEnMonedaActiva(precioEur) {
+    return this.#moneda === 'EUR' ? deCent(aCent(precioEur)) : deCent(enMoneda(precioEur, this.#moneda));
+  }
+
+  // ---------- Emite: carrito-cambiado@1 y carrito-cambiado@2 ----------
   #notificarCarrito() {
+    const momento = new Date().toISOString();
+    const totalLineas = this.#unidades();
+
     emitir(EVT_CARRITO, {
       lineas: this.#lineas.map(({ productoId, nombre, precio, cantidad }) => ({
         productoId,
@@ -236,8 +234,20 @@ class UcjcCompra extends HTMLElement {
         precio,
         cantidad,
       })),
-      totalLineas: this.#unidades(),
-      momento: new Date().toISOString(),
+      totalLineas,
+      momento,
+    });
+
+    emitir(EVT_CARRITO_V2, {
+      lineas: this.#lineas.map(({ productoId, nombre, precio, cantidad }) => ({
+        productoId,
+        nombre,
+        precio: this.#precioEnMonedaActiva(precio),
+        cantidad,
+      })),
+      totalLineas,
+      moneda: this.#moneda,
+      momento,
     });
   }
 
@@ -247,16 +257,26 @@ class UcjcCompra extends HTMLElement {
     const aplicaCampana = this.#campana && !sinDescuento;
 
     const nueva = {
-      ...p,
-      moneda: this.#moneda,
+      productoId: p.productoId,
+      nombre: p.nombre,
+      precio: p.precio,
+      cantidad: p.cantidad,
       campana: aplicaCampana ? this.#campana.codigo : null,
       etiqueta: aplicaCampana ? this.#campana.etiqueta : null,
     };
+
     const existente = this.#lineas.find((l) => claveLinea(l) === claveLinea(nueva));
     const actual = existente ? existente.cantidad : 0;
     const total = Math.min(MAX_POR_LINEA, actual + nueva.cantidad);
-    if (existente) existente.cantidad = total;
-    else this.#lineas.push({ ...nueva, cantidad: total });
+    if (existente) {
+      existente.cantidad = total;
+      existente.nombre = nueva.nombre;
+      existente.precio = nueva.precio;
+      existente.campana = nueva.campana;
+      existente.etiqueta = nueva.etiqueta;
+    } else {
+      this.#lineas.push({ ...nueva, cantidad: total });
+    }
 
     this.#deshacer = null;
     if (this.#enPago) {
@@ -272,11 +292,20 @@ class UcjcCompra extends HTMLElement {
     this.#notificarCarrito();
   }
 
-  // ---------- Escucha: anadir-al-carrito@1 ----------
+  // ---------- Escucha: anadir-al-carrito@1 y anadir-al-carrito@2 ----------
   #onAdd = (e) => {
     const p = productoValido(e.detail);
     if (!p) {
       console.warn(`[compra] ${EVT_ADD} con datos que no cumplen el contrato; se ignora`, e.detail);
+      return;
+    }
+    this.#agregarProducto(p);
+  };
+
+  #onAddV2 = (e) => {
+    const p = productoValido(e.detail, { exigirMoneda: true });
+    if (!p) {
+      console.warn(`[compra] ${EVT_ADD_V2} con datos que no cumplen el contrato; se ignora`, e.detail);
       return;
     }
     this.#agregarProducto(p);
@@ -365,7 +394,7 @@ class UcjcCompra extends HTMLElement {
     this.#avisar(msg);
   };
 
-  // ---------- Escucha: moneda-cambiada@1 ----------
+  // ---------- Escucha: moneda-cambiada@1 (Opción A: reexpresa todo el carrito y reemite) ----------
   #onMoneda = (e) => {
     const m = e.detail?.moneda;
     if (!(m in MONEDAS)) {
@@ -375,21 +404,11 @@ class UcjcCompra extends HTMLElement {
     if (m === this.#moneda) return;
     this.#moneda = m;
     this.#pintar();
+    this.#notificarCarrito();
   };
 
-  // ---------- Escucha: lista-pedidos-cambiada@1 ----------
-  #onListaPedidos = (e) => {
-    const d = e.detail;
-
-    if (!listaPedidosValida(d)) {
-      console.warn(
-        `[compra] ${EVT_LISTA_PEDIDOS} con datos que no cumplen el contrato; se ignora`,
-        d,
-      );
-      return;
-    }
-
-    // Evita mostrar actualizaciones pertenecientes a otra sesión.
+  // ---------- Escucha: lista-pedidos-cambiada@1 y lista-pedidos-cambiada@2 ----------
+  #procesarListaPedidos(d) {
     if (d.usuarioId !== this.#usuarioId) return;
 
     this.#listaPedidos = { ...d };
@@ -403,6 +422,34 @@ class UcjcCompra extends HTMLElement {
     );
 
     this.#pintar();
+  }
+
+  #onListaPedidos = (e) => {
+    const d = e.detail;
+    if (!listaPedidosValida(d, { version2: false })) {
+      console.warn(
+        `[compra] ${EVT_LISTA_PEDIDOS} con datos que no cumplen el contrato; se ignora`,
+        d,
+      );
+      return;
+    }
+    this.#procesarListaPedidos(d);
+  };
+
+  #onListaPedidosV2 = (e) => {
+    const d = e.detail;
+    if (!listaPedidosValida(d, { version2: true })) {
+      console.warn(
+        `[compra] ${EVT_LISTA_PEDIDOS_V2} con datos que no cumplen el contrato; se ignora`,
+        d,
+      );
+      return;
+    }
+    const claveRev = d.usuarioId ?? '__null__';
+    const revAnterior = this.#revisionesLista.get(claveRev) ?? 0;
+    if (d.revision <= revAnterior) return;
+    this.#revisionesLista.set(claveRev, d.revision);
+    this.#procesarListaPedidos(d);
   };
 
   // ---------- Sincronización interna con Descubrimiento ----------
@@ -430,12 +477,14 @@ class UcjcCompra extends HTMLElement {
     window.addEventListener(EVT_SIN_DESCUENTO, this.#onSinDescuento);
     this.#quitar = [
       escuchar(EVT_ADD, this.#onAdd),
+      escuchar(EVT_ADD_V2, this.#onAddV2),
       escuchar(EVT_SELECCION, this.#onSeleccion),
       escuchar(EVT_SES, this.#onSes),
       escuchar(EVT_PREF, this.#onPreferencias),
       escuchar(EVT_CAMPANA, this.#onCampana),
       escuchar(EVT_MONEDA, this.#onMoneda),
       escuchar(EVT_LISTA_PEDIDOS, this.#onListaPedidos),
+      escuchar(EVT_LISTA_PEDIDOS_V2, this.#onListaPedidosV2),
       () => window.removeEventListener(EVT_SEGUIR_COMPRANDO, this.#onSeguirComprando),
       () => window.removeEventListener(EVT_SIN_DESCUENTO, this.#onSinDescuento),
     ];
@@ -448,17 +497,13 @@ class UcjcCompra extends HTMLElement {
     this.#quitar = [];
   }
 
-  // ---------- Cálculos ----------
+  // ---------- Cálculos (mono-moneda) ----------
   #totalCent(lineas = this.#lineas) {
     return lineas.reduce((s, l) => s + aCent(l.precio) * l.cantidad, 0);
   }
 
   #totalEnMoneda(moneda, lineas = this.#lineas) {
-    return lineas.filter((l) => l.moneda === moneda).reduce((s, l) => s + enMoneda(l.precio, moneda) * l.cantidad, 0);
-  }
-
-  #monedasUsadas(lineas = this.#lineas) {
-    return Object.keys(MONEDAS).filter((m) => lineas.some((l) => l.moneda === m));
+    return lineas.reduce((s, l) => s + enMoneda(l.precio, moneda) * l.cantidad, 0);
   }
 
   #unidades() {
@@ -472,11 +517,9 @@ class UcjcCompra extends HTMLElement {
     return null;
   }
 
-  // Moneda e importe del pago: si todo el carrito está en una moneda, en esa; si mezcla monedas, en euros.
   #resumenPago() {
-    const monedas = this.#monedasUsadas();
-    const moneda = monedas.length === 1 ? monedas[0] : 'EUR';
-    const cent = monedas.length === 1 && moneda !== 'EUR' ? this.#totalEnMoneda(moneda) : this.#totalCent();
+    const moneda = this.#moneda;
+    const cent = moneda === 'EUR' ? this.#totalCent() : this.#totalEnMoneda(moneda);
     return { totalLineas: this.#unidades(), totalImporte: deCent(cent), moneda };
   }
 
@@ -484,7 +527,6 @@ class UcjcCompra extends HTMLElement {
   #irAPagar() {
     if (!this.#lineas.length) return; // el contrato: nunca con el carrito vacío
     const { totalLineas, totalImporte, moneda } = this.#resumenPago();
-    // Exactamente los 4 campos del contrato.
     emitir(EVT_CHECKOUT, { totalLineas, totalImporte, moneda, momento: new Date().toISOString() });
     this.#enPago = true;
     this.#deshacer = null;
@@ -502,10 +544,11 @@ class UcjcCompra extends HTMLElement {
     if (this.#motivo()) return;
     const lineas = this.#lineas.map((l) => ({ ...l }));
     const creadoEn = new Date().toISOString();
-    const pedidoBaseId = nuevoPedidoId();
+    const pedidoId = nuevoPedidoId();
+    const moneda = this.#moneda;
 
     const detailV1 = {
-      pedidoId: pedidoBaseId,
+      pedidoId,
       usuarioId: this.#usuarioId,
       creadoEn,
       total: deCent(this.#totalCent(lineas)),
@@ -515,33 +558,24 @@ class UcjcCompra extends HTMLElement {
     this.#lineas = [];
     this.#deshacer = null;
     this.#enPago = false;
-    this.#ultimoPedido = { ...detailV1, detalle: lineas };
-
-    const monedas = this.#monedasUsadas(lineas);
-    const idsEmitidos = EMITIR_PEDIDO_V2
-      ? monedas.map((m) => (monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`))
-      : [pedidoBaseId];
+    this.#ultimoPedido = { ...detailV1, moneda, detalle: lineas };
 
     this.#pedidosPendientesSync = {
       usuarioId: this.#usuarioId,
-      pedidoIds: new Set(idsEmitidos),
+      pedidoIds: new Set([pedidoId]),
     };
     this.#pedidoSincronizado = false;
 
     if (EMITIR_PEDIDO_V2) {
-      monedas.forEach((m) => {
-        const sublineas = lineas.filter((l) => l.moneda === m);
-        const pedidoId = monedas.length === 1 ? pedidoBaseId : `${pedidoBaseId}-${m}`;
-        emitir(EVT_PED_V2, this.#detalleV2({ pedidoId, usuarioId: this.#usuarioId, creadoEn }, sublineas, m));
-      });
+      emitir(EVT_PED_V2, this.#detalleV2({ pedidoId, usuarioId: this.#usuarioId, creadoEn }, lineas, moneda));
     } else {
       emitir(EVT_PED, detailV1);
     }
 
-    const pagado = this.#monedasUsadas(lineas).map((m) => importe(this.#totalEnMoneda(m, lineas), m)).join(' · ');
+    const pagado = importe(this.#totalEnMoneda(moneda, lineas), moneda);
     const msgOk = this.#idioma === 'en'
-      ? `Order ${pedidoBaseId} confirmed (${pagado})`
-      : `Pedido ${pedidoBaseId} confirmado (${pagado})`;
+      ? `Order ${pedidoId} confirmed (${pagado})`
+      : `Pedido ${pedidoId} confirmado (${pagado})`;
     this.#avisar(msgOk);
     this.#notificarCarrito();
   }
@@ -557,7 +591,7 @@ class UcjcCompra extends HTMLElement {
       lineas: lineas.map(({ productoId, nombre, precio, cantidad }) => ({
         productoId,
         nombre,
-        precio: moneda === 'EUR' ? precio : deCent(enMoneda(precio, moneda)),
+        precio: moneda === 'EUR' ? deCent(aCent(precio)) : deCent(enMoneda(precio, moneda)),
         cantidad,
       })),
     };
@@ -648,7 +682,7 @@ class UcjcCompra extends HTMLElement {
   #etiquetas(l) {
     const tags = [];
     if (l.campana) tags.push(`<span class="etiqueta bf" data-campana="${esc(l.campana)}">🏷️ ${esc(l.etiqueta || l.campana)}</span>`);
-    if (l.moneda !== 'EUR') tags.push(`<span class="etiqueta" data-moneda-linea="${l.moneda}">${l.moneda}</span>`);
+    if (this.#moneda !== 'EUR') tags.push(`<span class="etiqueta" data-moneda-linea="${this.#moneda}">${this.#moneda}</span>`);
     return tags.length ? `<span class="etiquetas">${tags.join('')}</span>` : '';
   }
 
@@ -670,18 +704,15 @@ class UcjcCompra extends HTMLElement {
     const u = this.#usuario;
     const c = this.#campana;
     const sel = this.#seleccion;
+    const m = this.#moneda;
 
     let bloqueSeleccion = '';
     if (sel) {
       const nombreSel = esc(this.#nombreProducto(sel.nombre));
-      const precioSel = importe(enMoneda(sel.precio, this.#moneda), this.#moneda);
-      const enCarritoSel = this.#lineas
-        .filter((l) => l.productoId === sel.productoId)
-        .reduce((s, l) => s + l.cantidad, 0);
-      const lineaMismaConfig = this.#lineas.find(
-        (l) => claveLinea(l) === claveLinea({ productoId: sel.productoId, moneda: this.#moneda, campana: c?.codigo ?? null }),
-      );
-      const topeSel = (lineaMismaConfig?.cantidad ?? 0) >= MAX_POR_LINEA;
+      const precioSel = importe(enMoneda(sel.precio, m), m);
+      const lineaSel = this.#lineas.find((l) => claveLinea(l) === claveLinea(sel));
+      const enCarritoSel = lineaSel?.cantidad ?? 0;
+      const topeSel = enCarritoSel >= MAX_POR_LINEA;
       bloqueSeleccion = `<section class="seleccion" role="status" data-seleccion="${esc(sel.productoId)}">
         <div class="seleccion-info">
           <small>🔎 ${this.#t('Producto visto en catálogo')}</small>
@@ -700,14 +731,14 @@ class UcjcCompra extends HTMLElement {
           .map((l) => {
             const n = esc(this.#nombreProducto(l.nombre));
             const k = esc(claveLinea(l));
-            const unidad = enMoneda(l.precio, l.moneda);
+            const unidad = enMoneda(l.precio, m);
             const ariaMenos = this.#idioma === 'en' ? `Remove one unit of ${n}` : `Quitar una unidad de ${n}`;
             const ariaCant = this.#idioma === 'en' ? `Quantity of ${n}` : `Cantidad de ${n}`;
             const ariaMas = this.#idioma === 'en' ? `Add one unit of ${n}` : `Añadir una unidad de ${n}`;
             const ariaQuitar = this.#idioma === 'en' ? `Remove ${n} from cart` : `Quitar ${n} del carrito`;
             return `<tr data-linea="${k}">
               <td>${n}
-                <span class="ud">${importe(unidad, l.moneda)} / ${this.#t('ud.')}</span>
+                <span class="ud">${importe(unidad, m)} / ${this.#t('ud.')}</span>
                 ${this.#etiquetas(l)}
               </td>
               <td class="r"><span class="cant">
@@ -715,31 +746,24 @@ class UcjcCompra extends HTMLElement {
                 <output aria-label="${ariaCant}">${l.cantidad}</output>
                 <button type="button" data-mas="${k}" aria-label="${ariaMas}" ${l.cantidad >= MAX_POR_LINEA ? 'disabled' : ''}>+</button>
               </span></td>
-              <td class="r subtotal">${importe(unidad * l.cantidad, l.moneda)}</td>
+              <td class="r subtotal">${importe(unidad * l.cantidad, m)}</td>
               <td class="r acciones"><button type="button" class="quitar" data-quitar="${k}" aria-label="${ariaQuitar}">${this.#t('Quitar')}</button></td>
             </tr>`;
           })
           .join('')
       : `<tr><td colspan="4" class="vacio">${this.#t('Tu carrito está vacío. Añade productos desde el catálogo.')}</td></tr>`;
 
-    const monedas = this.#monedasUsadas();
-    const totales = hay
-      ? monedas
-          .map((m) => {
-            const n = this.#lineas.filter((l) => l.moneda === m).reduce((s, l) => s + l.cantidad, 0);
-            const nombreM = this.#nombreMoneda(m);
-            const artTexto = this.#plural(n, 'artículo', 'artículos', 'item', 'items');
-            const prefijo = this.#idioma === 'en'
-              ? `${artTexto} in ${nombreM}`
-              : `${artTexto} en ${nombreM}`;
-            const etiquetaTotal = this.#idioma === 'en'
-              ? `Total to pay in ${nombreM}:`
-              : `Total a pagar en ${nombreM}:`;
-            return `<p class="total final" data-total-moneda="${m}"><small>${prefijo}</small><b>${etiquetaTotal} <span data-total>${importe(this.#totalEnMoneda(m), m)}</span></b></p>`;
-          })
-          .join('') +
-        (monedas.length > 1 ? `<p class="sub" data-separado>${this.#t('Cada moneda se paga por separado: sus importes no se suman entre sí.')}</p>` : '')
-      : `<p class="total final"><small>${this.#t('0 artículos')}</small><b>${this.#t('Total a pagar')}: <span data-total>${importe(0)}</span></b></p>`;
+    const nombreM = this.#nombreMoneda(m);
+    const artTexto = this.#plural(unidades, 'artículo', 'artículos', 'item', 'items');
+    const prefijoTotal = hay
+      ? (this.#idioma === 'en' ? `${artTexto} in ${nombreM}` : `${artTexto} en ${nombreM}`)
+      : this.#t('0 artículos');
+    const etiquetaTotal = hay
+      ? (this.#idioma === 'en' ? `Total to pay in ${nombreM}:` : `Total a pagar en ${nombreM}:`)
+      : `${this.#t('Total a pagar')}:`;
+    const totalCent = hay ? this.#totalEnMoneda(m) : 0;
+    const totales = `<p class="total final" data-total-moneda="${m}"><small>${prefijoTotal}</small><b>${etiquetaTotal} <span data-total>${importe(totalCent, m)}</span></b></p>`;
+
     const enCampana = this.#lineas.filter((l) => l.campana).reduce((s, l) => s + l.cantidad, 0);
     const p = this.#ultimoPedido;
     const pendienteActual = Boolean(
@@ -780,16 +804,13 @@ class UcjcCompra extends HTMLElement {
           <h3>${this.#t('✅ Pedido confirmado')}</h3>
           <p><b>${esc(p.pedidoId)}</b> · ${hora(p.creadoEn, this.#idioma)} · ${esc(u?.email || p.usuarioId)}</p>
           <ul>${p.detalle
-            .map((l) => `<li>${l.cantidad} × ${esc(this.#nombreProducto(l.nombre))}${l.campana ? ` <b>(${esc(l.etiqueta || l.campana)})</b>` : ''} — ${importe(enMoneda(l.precio, l.moneda) * l.cantidad, l.moneda)}</li>`)
+            .map((l) => `<li>${l.cantidad} × ${esc(this.#nombreProducto(l.nombre))}${l.campana ? ` <b>(${esc(l.etiqueta || l.campana)})</b>` : ''} — ${importe(enMoneda(l.precio, p.moneda) * l.cantidad, p.moneda)}</li>`)
             .join('')}</ul>
-          ${this.#monedasUsadas(p.detalle)
-            .map((m) => {
-              const etiquetaPagado = this.#idioma === 'en'
-                ? `Total paid in ${this.#nombreMoneda(m)}`
-                : `Total pagado en ${this.#nombreMoneda(m)}`;
-              return `<p class="total final" data-pagado="${m}"><span>${etiquetaPagado}</span><b>${importe(this.#totalEnMoneda(m, p.detalle), m)}</b></p>`;
-            })
-            .join('')}
+          <p class="total final" data-pagado="${p.moneda}"><span>${
+            this.#idioma === 'en'
+              ? `Total paid in ${this.#nombreMoneda(p.moneda)}`
+              : `Total pagado en ${this.#nombreMoneda(p.moneda)}`
+          }</span><b>${importe(this.#totalEnMoneda(p.moneda, p.detalle), p.moneda)}</b></p>
         </section>`
       : '';
 
@@ -813,7 +834,7 @@ class UcjcCompra extends HTMLElement {
           <li class="${motivo ? '' : 'hecho'}">${this.#t('3. Confirmar')}</li>
         </ol>
         <h2>${this.#t('Carrito')}</h2>
-        <p class="sub">${this.#t('Precios y moneda según el catálogo. Un mismo producto en otra moneda o en campaña aparece en una línea aparte.')}</p>
+        <p class="sub">${this.#t('Precios y moneda según el catálogo. Al cambiar de moneda, todo el carrito se reexpresa automáticamente.')}</p>
         ${bloqueSeleccion}
         <div class="box">
           <div class="lista"><table>
@@ -849,4 +870,4 @@ if (!customElements.get('ucjc-compra')) {
   customElements.define('ucjc-compra', UcjcCompra);
 }
 
-export default { nombre: 'compra', version: '0.4.16' };
+export default { nombre: 'compra', version: '0.5.0' };
